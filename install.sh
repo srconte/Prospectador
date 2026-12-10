@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Instalador do Prospectador E10 (Ubuntu/Debian).
+# Uso: curl -fsSL <url-deste-arquivo> | bash
+set -euo pipefail
+
+REPO_URL="${REPO_URL:-https://github.com/srconte/Prospectador.git}"
+BRANCH="${BRANCH:-claude/focused-wright-4gqks1}"
+DIR="${DIR:-/opt/prospectador}"
+PORT="${PORT:-3000}"
+
+echo "==> Instalando dependências (Docker, git)..."
+if ! command -v docker >/dev/null 2>&1; then
+  curl -fsSL https://get.docker.com | sh
+fi
+if ! command -v git >/dev/null 2>&1; then
+  apt-get update -y && apt-get install -y git
+fi
+
+echo "==> Baixando o projeto em $DIR ..."
+if [ -d "$DIR/.git" ]; then
+  git -C "$DIR" fetch origin "$BRANCH" && git -C "$DIR" checkout -q "$BRANCH" && git -C "$DIR" reset -q --hard "origin/$BRANCH"
+else
+  git clone -q --branch "$BRANCH" "$REPO_URL" "$DIR"
+fi
+cd "$DIR"
+
+if [ ! -f .env ]; then
+  echo "==> Criando configuração (.env)..."
+  SENHA="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 12)"
+  cp .env.example .env
+  sed -i "s/^PANEL_PASSWORD=.*/PANEL_PASSWORD=$SENHA/" .env
+  sed -i "s/^WA_MODE=.*/WA_MODE=simulado/" .env
+  sed -i "s/^PORT=.*/PORT=$PORT/" .env
+  sed -i "s/^SESSION_SECRET=.*/SESSION_SECRET=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32)/" .env
+fi
+
+echo "==> Subindo o sistema (a primeira vez leva alguns minutos)..."
+docker compose up -d --build
+
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+  ufw allow "$PORT"/tcp >/dev/null || true
+fi
+
+IP="$(curl -fsS https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')"
+echo
+echo "=============================================="
+echo " Prospectador instalado!"
+echo " Acesse:  http://$IP:$PORT"
+echo " Senha:   $(grep '^PANEL_PASSWORD=' .env | cut -d= -f2)"
+echo " Modo:    $(grep '^WA_MODE=' .env | cut -d= -f2)  (troque para 'real' no arquivo $DIR/.env quando quiser enviar de verdade)"
+echo "=============================================="
