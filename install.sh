@@ -24,14 +24,15 @@ else
 fi
 cd "$DIR"
 
-if [ ! -f .env ]; then
+gerar_senha() { od -An -N64 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-"$1"; }
+
+if [ ! -f .env ] || grep -q '^PANEL_PASSWORD=troque-esta-senha' .env; then
   echo "==> Criando configuração (.env)..."
-  SENHA="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 12)"
   cp .env.example .env
-  sed -i "s/^PANEL_PASSWORD=.*/PANEL_PASSWORD=$SENHA/" .env
+  sed -i "s/^PANEL_PASSWORD=.*/PANEL_PASSWORD=$(gerar_senha 12)/" .env
   sed -i "s/^WA_MODE=.*/WA_MODE=simulado/" .env
   sed -i "s/^PORT=.*/PORT=$PORT/" .env
-  sed -i "s/^SESSION_SECRET=.*/SESSION_SECRET=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32)/" .env
+  sed -i "s/^SESSION_SECRET=.*/SESSION_SECRET=$(gerar_senha 32)/" .env
 fi
 
 echo "==> Subindo o sistema (a primeira vez leva alguns minutos)..."
