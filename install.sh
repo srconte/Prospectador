@@ -35,6 +35,18 @@ if [ ! -f .env ] || grep -q '^PANEL_PASSWORD=troque-esta-senha' .env; then
   sed -i "s/^SESSION_SECRET=.*/SESSION_SECRET=$(gerar_senha 32)/" .env
 fi
 
+# Usa uma porta livre para não conflitar com outros sistemas da VPS
+porta_ocupada() { ss -ltnH 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$"; }
+PORT="$(grep '^PORT=' .env | cut -d= -f2)"; PORT="${PORT:-3000}"
+if ! docker ps --format '{{.Names}}' | grep -qx prospectador && porta_ocupada "$PORT"; then
+  echo "==> Porta $PORT já está em uso por outro sistema. Procurando uma porta livre..."
+  for p in $(seq 3001 3999); do
+    if ! porta_ocupada "$p"; then PORT="$p"; break; fi
+  done
+  sed -i "s/^PORT=.*/PORT=$PORT/" .env
+  echo "==> Usando a porta $PORT"
+fi
+
 echo "==> Subindo o sistema (a primeira vez leva alguns minutos)..."
 docker compose up -d --build
 
