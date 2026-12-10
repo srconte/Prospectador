@@ -36,7 +36,10 @@ if [ ! -f .env ] || grep -q '^PANEL_PASSWORD=troque-esta-senha' .env; then
 fi
 
 # Usa uma porta livre para não conflitar com outros sistemas da VPS
-porta_ocupada() { ss -ltnH 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$"; }
+porta_ocupada() {
+  if command -v ss >/dev/null 2>&1 && ss -ltnH 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$"; then return 0; fi
+  timeout 1 bash -c "echo > /dev/tcp/127.0.0.1/$1" 2>/dev/null
+}
 PORT="$(grep '^PORT=' .env | cut -d= -f2)"; PORT="${PORT:-3000}"
 if ! docker ps --format '{{.Names}}' | grep -qx prospectador && porta_ocupada "$PORT"; then
   echo "==> Porta $PORT já está em uso por outro sistema. Procurando uma porta livre..."
