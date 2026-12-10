@@ -135,6 +135,8 @@ DADOS DO LEAD:
 - Cidade: ${lead.cidade || '?'}/${lead.uf || '?'}
 - Clientes de banda larga (Anatel): ${lead.acessos ?? 'desconhecido'}
 - Nome do sócio/contato no cadastro: ${lead.contato_nome || 'desconhecido'} (pode não ser quem está respondendo)
+${lead.origem === 'conversa_manual' ? `- Esta conversa foi INICIADA PELO PRÓPRIO ${getSetting('meu_nome').toUpperCase()} (contato dele). Continue exatamente de onde ele parou, no mesmo tom, sem se reapresentar.` : ''}
+${lead.ia_instrucao ? `- INSTRUÇÃO DO ${getSetting('meu_nome').toUpperCase()} PARA ESTA CONVERSA (siga com prioridade): ${lead.ia_instrucao}` : ''}
 ${lead.indicado_por ? `- Contato INDICADO: ${lead.indicado_por} (da própria empresa) passou este número como o responsável pelo comercial.` : ''}
 ${meeting ? `- JÁ EXISTE REUNIÃO AGENDADA: ${meeting}. Se o lead quiser remarcar, ofereça novos horários e preencha slot_id com o novo horário escolhido.` : ''}
 
@@ -210,5 +212,6 @@ function ruleBased({ history }) {
 
 export function leadLabel(lead) {
   const nome = firstName(lead.contato_nome);
+  if (!lead.empresa && !lead.nome_fantasia) return lead.contato_nome || lead.telefone || `contato #${lead.id}`;
   return `${displayCompany(lead)}${nome ? ` (${nome})` : ''}`;
 }

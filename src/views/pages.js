@@ -5,6 +5,8 @@ import { displayCompany } from '../templates.js';
 const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 export const DIAS_LONGOS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+/** Nome para mostrar: provedor, ou a pessoa/telefone nas conversas manuais. */
+const titleOf = (l) => (l.empresa || l.nome_fantasia ? displayCompany(l) : l.contato_nome || formatBR(l.telefone) || `#${l.id}`);
 const usd = (v) => `US$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
 
 /** Botão pequeno de pausar/retomar o robô de um lead. */
@@ -107,7 +109,7 @@ export function leadsPage({ leads, q, status, robo = '', total }) {
 <tr><th>Empresa</th><th>Cidade</th><th>Contato</th><th>Telefone</th><th>Clientes</th><th>Status</th><th>Robô</th><th>Atualizado</th></tr>
 ${leads
   .map(
-    (l) => `<tr><td><a href="/leads/${l.id}">${esc(displayCompany(l))}</a><div class="muted small">${esc(l.empresa || '')}</div></td>
+    (l) => `<tr><td><a href="/leads/${l.id}">${esc(titleOf(l))}</a><div class="muted small">${esc(l.empresa || '')}</div></td>
 <td>${esc([l.cidade, l.uf].filter(Boolean).join('/'))}</td><td>${esc(l.contato_nome || '')}</td><td>${esc(formatBR(l.telefone))}</td>
 <td>${l.acessos ? l.acessos.toLocaleString('pt-BR') : ''}</td><td>${statusBadge(l.status)}${l.invalid_reason ? `<div class="muted small">${esc(l.invalid_reason)}</div>` : ''}</td>
 <td>${['invalido', 'perdido', 'ganho'].includes(l.status) ? '' : botButton(l)}</td><td class="muted small">${fmtDate(l.updated_at)}</td></tr>`,
@@ -136,7 +138,7 @@ export function leadPage({ lead, messages, meetings, waReady, simulado, aiOn }) 
   const field = (name, label, val, type = 'text') => `<label>${label}<input type="${type}" name="${name}" value="${esc(val ?? '')}"></label>`;
   return `
 <div class="inline" style="justify-content:space-between;margin-bottom:12px">
-  <h1 style="margin:0">${esc(displayCompany(lead))} ${statusBadge(lead.status)}</h1>
+  <h1 style="margin:0">${esc(titleOf(lead))} ${statusBadge(lead.status)}${lead.origem === 'conversa_manual' ? ' <a class="tag" href="/conversas">conversa sua</a>' : ''}</h1>
   <div class="inline">
     ${lead.status === 'pronto' || lead.status === 'novo' ? `<form method="post" action="/leads/${lead.id}/primeira" class="inline-form"><button class="btn primary" ${waReady ? '' : 'disabled'}>Enviar 1ª mensagem agora</button></form>` : ''}
     ${botButton(lead, false)}
@@ -146,6 +148,15 @@ export function leadPage({ lead, messages, meetings, waReady, simulado, aiOn }) 
 </div>
 ${!lead.bot_active ? '<div class="flash warn">⏸ Robô parado para este contato: nenhuma mensagem automática (follow-up ou IA) vai para ele. Você conduz a conversa. Clique em "▶ Retomar" para a IA voltar a responder.</div>' : ''}
 ${lead.opt_out ? '<div class="flash err">Este lead pediu para não receber mensagens.</div>' : ''}
+<form class="card" method="post" action="/leads/${lead.id}/ia-assumir">
+  <div class="inline" style="justify-content:space-between">
+    <h2 style="margin:0">${lead.bot_active ? '🤖 A IA está conduzindo esta conversa' : '✋ Você está conduzindo esta conversa'}</h2>
+    ${lead.bot_active ? '' : '<button class="btn ok">🤖 IA assume a partir daqui</button>'}
+  </div>
+  <label style="margin-top:8px">O que a IA deve buscar nesta conversa (opcional)<small>Ex.: "Já expliquei o projeto, ele pediu para falar semana que vem. Marcar reunião." A IA segue isso com prioridade.</small>
+    <textarea name="instrucao" rows="2">${esc(lead.ia_instrucao || '')}</textarea></label>
+  ${lead.bot_active ? `<button class="btn" formaction="/leads/${lead.id}/instrucao">Salvar instrução</button>` : ''}
+</form>
 <div class="grid g2">
   <div>
     <div class="card">
@@ -268,6 +279,51 @@ ${m.status === 'agendada' ? `<form method="post" action="/reunioes/${m.id}/statu
     <ul>${slots.map((s) => `<li>${esc(s)}</li>`).join('') || '<li class="muted">Nenhum horário livre na janela configurada.</li>'}</ul>
     <p class="muted small">Duração ${settings.reuniao_duracao_min} min · antecedência mínima ${settings.reuniao_antecedencia_horas}h.
     ${settings.agenda_ics_url ? 'Conflitos com seu Google Agenda são evitados.' : ''} Para mudar seus horários ou bloquear um dia, abra <a href="/disponibilidade">Minha disponibilidade</a>.</p>
+  </div>
+</div>`;
+}
+
+// --------------------------------------------------------------- conversas
+export function conversationsPage({ convs, waReady, capturar }) {
+  const nome = (l) => esc(l.contato_nome || formatBR(l.telefone) || `#${l.id}`);
+  return `
+<h1>💬 Minhas conversas</h1>
+<p class="muted">Conversas que <b>você</b> começou (pelo celular do chip de prospecção ou por aqui). Ficam separadas do funil. Em cada uma você escolhe: <b>🤖 IA assume</b> (ela continua de onde você parou e tenta marcar a reunião) ou <b>✋ Eu assumo</b>. Se você escrever pelo celular, a IA para sozinha naquela conversa.</p>
+<div class="grid g2">
+  <div class="card" style="padding:0;overflow-x:auto">
+    <table>
+      <tr><th>Contato</th><th>Última mensagem</th><th>Quem conduz</th></tr>
+      ${convs
+        .map(
+          (l) => `<tr><td><a href="/leads/${l.id}"><b>${nome(l)}</b></a><div class="muted small">${esc(l.empresa || '')} ${esc(formatBR(l.telefone))}</div>${statusBadge(l.status)}</td>
+<td class="small">${l.last_body ? `${l.last_dir === 'in' ? '💬 ' : '➡️ '}${esc(l.last_body.slice(0, 120))}<div class="muted">${fmtDate(l.last_at)}</div>` : ''}</td>
+<td>${l.bot_active ? '<span class="tag">🤖 IA</span>' : '<span class="tag warn">✋ Você</span>'}<div style="margin-top:4px">
+${l.bot_active
+  ? `<form method="post" action="/leads/${l.id}/bot" class="inline-form"><input type="hidden" name="acao" value="pausar"><button class="btn sm">✋ Eu assumo</button></form>`
+  : `<form method="post" action="/leads/${l.id}/ia-assumir" class="inline-form"><button class="btn sm ok">🤖 IA assume</button></form>`}</div></td></tr>`,
+        )
+        .join('')}
+    </table>
+    ${convs.length ? '' : '<p class="muted" style="padding:16px">Nenhuma conversa ainda. Comece uma ao lado, ou mande mensagem pelo celular do chip para alguém que não está nos leads.</p>'}
+  </div>
+  <div>
+    <form class="card" method="post" action="/conversas/nova">
+      <h2>Começar conversa</h2>
+      <label>WhatsApp (com DDD)<input type="text" name="telefone" placeholder="(69) 99999-8888" required></label>
+      <div class="grid g2">
+        <label>Nome<input type="text" name="nome" placeholder="Ex.: João"></label>
+        <label>Empresa / provedor<input type="text" name="empresa"></label>
+      </div>
+      <label>Mensagem<textarea name="texto" rows="4" required placeholder="Oi João, tudo bem? Aqui é o Eduardo da E10..."></textarea></label>
+      <label style="display:flex;gap:6px;align-items:center"><input type="hidden" name="ia" value="false"><input type="checkbox" name="ia" value="true" checked> 🤖 A IA assume quando a pessoa responder</label>
+      <label>O que a IA deve buscar nesta conversa (opcional)<small>Ex.: "Ele já conhece meu trabalho, foi indicação do Pedro. Marcar reunião esta semana."</small><textarea name="instrucao" rows="2"></textarea></label>
+      <button class="btn primary" ${waReady ? '' : 'disabled'}>Enviar</button>
+    </form>
+    <div class="card">
+      <h2>Conversas pelo celular</h2>
+      <p class="small">Quando você manda mensagem pelo celular do chip para alguém que não está nos leads, ela aparece aqui sozinha: <b>${capturar ? 'LIGADO' : 'DESLIGADO'}</b>
+      <form method="post" action="/conversas/capturar" class="inline-form"><button class="btn sm">${capturar ? 'Desligar' : 'Ligar'}</button></form></p>
+    </div>
   </div>
 </div>`;
 }

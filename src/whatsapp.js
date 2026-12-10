@@ -171,7 +171,9 @@ async function handleIncoming(msg) {
 
   if (msg.key.fromMe) {
     if (sentByBot.has(msg.key.id)) return;
-    ownMessageHandler?.({ pn, lid, text, id: msg.key.id });
+    const t = msg.messageTimestamp;
+    const ts = t == null ? null : typeof t === 'object' ? Number(t.toString()) : Number(t);
+    ownMessageHandler?.({ pn, lid, text, id: msg.key.id, ts });
     return;
   }
   inboundHandler?.({ pn, lid, text, id: msg.key.id, pushName: msg.pushName || null });

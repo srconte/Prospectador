@@ -28,6 +28,7 @@ const NAV = [
   ['/', 'Painel'],
   ['/funil', 'Funil'],
   ['/leads', 'Leads'],
+  ['/conversas', 'Conversas'],
   ['/agenda', 'Agenda'],
   ['/importar', 'Importar'],
   ['/whatsapp', 'WhatsApp'],

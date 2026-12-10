@@ -40,6 +40,7 @@ export const DEFAULTS = {
   resposta_hora_fim: '21:30',
   resposta_espera_segundos: 60, // espera o lead terminar de digitar antes de responder
   ia_modelo: 'claude-opus-5-5',
+  capturar_conversas_manuais: true, // conversas que você inicia pelo celular aparecem em "Conversas"
   ia_limite_diario: 40, // respostas da IA por dia (todos os leads somados)
   ia_max_por_lead_dia: 5, // respostas da IA por lead em 24h
   ia_orcamento_mensal_usd: 15, // gasto máximo da IA no mês (US$)

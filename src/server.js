@@ -13,7 +13,7 @@ import { db, DATA_DIR, nowStr, parseLocal, getLead, insertLead, updateLead, getM
 import { DEFAULTS, getAllSettings, getSetting, setSetting, coerceSetting } from './settings.js';
 import * as wa from './whatsapp.js';
 import { aiAvailable, aiUsageStats, AI_MODELS, currentModel } from './ai.js';
-import { startEngine, autoImportTick, engineState, sentTodayCount, inSendWindow, sendManual, sendFirstNow, simulateLeadMessage } from './engine.js';
+import { startEngine, startManualConversation, autoImportTick, engineState, sentTodayCount, inSendWindow, sendManual, sendFirstNow, simulateLeadMessage } from './engine.js';
 import { runAnatelJob, job as anatelJob, summaryInfo, ANATEL_URL } from './sources/anatel.js';
 import { importCsv } from './sources/csvImport.js';
 import { getFreeSlots, getAllFreeSlots, getWeekHoursText, parseRanges, formatSlot, bookMeeting, googleCalendarLink, meetingIcs } from './calendar.js';
@@ -34,6 +34,10 @@ if (!PASSWORD || PASSWORD.length < 6) {
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+app.use((req, _res, next) => {
+  req.body ??= {};
+  next();
+});
 app.use('/static', express.static(path.join(here, '..', 'public')));
 app.use(
   session({
@@ -164,7 +168,7 @@ app.get('/funil', (req, res) => {
     .prepare(
       `SELECT l.*, (SELECT body FROM messages WHERE lead_id = l.id ORDER BY id DESC LIMIT 1) AS last_body,
               (SELECT direction FROM messages WHERE lead_id = l.id ORDER BY id DESC LIMIT 1) AS last_dir
-       FROM leads l WHERE status IN ('pronto','contatado','respondeu','agendado','reuniao','ganho','perdido')
+       FROM leads l WHERE status IN ('pronto','contatado','respondeu','agendado','reuniao','ganho','perdido') AND COALESCE(origem, '') != 'conversa_manual'
        ORDER BY updated_at DESC`,
     )
     .all();
@@ -332,6 +336,66 @@ app.post('/leads/:id/bot', (req, res) => {
   logActivity('robo', `${nome}: robô ${ativar ? 'retomado' : 'pausado'} por você`, lead.id);
   flash(req, ativar ? `Robô retomado para ${nome}.` : `Robô pausado para ${nome}: nenhuma mensagem automática vai para este contato.`);
   res.redirect(back(req, `/leads/${lead.id}`));
+});
+
+// ------------------------------------------------------------- conversas
+app.get('/conversas', (req, res) => {
+  const convs = db
+    .prepare(
+      `SELECT l.*, (SELECT body FROM messages WHERE lead_id = l.id ORDER BY id DESC LIMIT 1) AS last_body,
+              (SELECT direction FROM messages WHERE lead_id = l.id ORDER BY id DESC LIMIT 1) AS last_dir,
+              (SELECT created_at FROM messages WHERE lead_id = l.id ORDER BY id DESC LIMIT 1) AS last_at
+       FROM leads l WHERE origem = 'conversa_manual' ORDER BY COALESCE(last_at, l.updated_at) DESC LIMIT 300`,
+    )
+    .all();
+  page(req, res, { title: 'Conversas', active: '/conversas', body: pages.conversationsPage({ convs, waReady: wa.isReady(), capturar: getSetting('capturar_conversas_manuais') }) });
+});
+
+app.post('/conversas/nova', async (req, res) => {
+  try {
+    const id = await startManualConversation({
+      telefone: String(req.body.telefone || ''),
+      nome: String(req.body.nome || '').trim(),
+      empresa: String(req.body.empresa || '').trim(),
+      texto: String(req.body.texto || '').trim(),
+      iaAssume: arr(req.body.ia).includes('true'),
+      instrucao: String(req.body.instrucao || '').trim(),
+    });
+    flash(req, 'Mensagem enviada.');
+    res.redirect(`/leads/${id}`);
+  } catch (err) {
+    flash(req, `Erro: ${err.message}`, 'err');
+    res.redirect('/conversas');
+  }
+});
+
+app.post('/conversas/capturar', (req, res) => {
+  setSetting('capturar_conversas_manuais', !getSetting('capturar_conversas_manuais'));
+  res.redirect('/conversas');
+});
+
+app.post('/leads/:id/ia-assumir', (req, res) => {
+  const lead = getLead(req.params.id);
+  if (!lead) return res.status(404).send('Lead não encontrado');
+  const instrucao = String(req.body.instrucao ?? lead.ia_instrucao ?? '').trim();
+  const upd = { bot_active: 1, ia_instrucao: instrucao || null, pending_reply_at: null };
+  const last = db.prepare('SELECT direction, kind FROM messages WHERE lead_id = ? ORDER BY id DESC LIMIT 1').get(lead.id);
+  const respondeAgora = last && last.direction === 'in' && last.kind !== 'bot';
+  if (respondeAgora) upd.pending_reply_at = nowStr();
+  if (['invalido', 'perdido'].includes(lead.status)) upd.status = respondeAgora ? 'respondeu' : 'contatado';
+  updateLead(lead.id, upd);
+  logActivity('robo', `IA assumiu a conversa com ${lead.contato_nome || lead.nome_fantasia || lead.empresa || lead.telefone}`, lead.id);
+  if (!getSetting('ia_ativa')) flash(req, 'IA assumiu esta conversa, mas a IA está DESLIGADA no Painel. Ligue para ela responder.', 'warn');
+  else flash(req, respondeAgora ? 'A IA assumiu e vai responder a última mensagem em instantes.' : 'A IA assumiu: ela responde quando a pessoa mandar a próxima mensagem.');
+  res.redirect(back(req, `/leads/${lead.id}`));
+});
+
+app.post('/leads/:id/instrucao', (req, res) => {
+  const lead = getLead(req.params.id);
+  if (!lead) return res.status(404).send('Lead não encontrado');
+  updateLead(lead.id, { ia_instrucao: String(req.body.instrucao || '').trim() || null });
+  flash(req, 'Instrução para a IA salva.');
+  res.redirect(`/leads/${lead.id}`);
 });
 
 app.post('/leads/:id/recomecar', (req, res) => {

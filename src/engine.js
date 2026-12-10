@@ -364,9 +364,13 @@ function findLeadByJids({ pn, lid }) {
   return null;
 }
 
-async function onInbound({ pn, lid, text }) {
+async function onInbound({ pn, lid, text, pushName }) {
   const lead = findLeadByJids({ pn, lid });
   if (!lead) return; // não é um lead: ignora
+  if (!lead.contato_nome && pushName && lead.origem === 'conversa_manual') {
+    updateLead(lead.id, { contato_nome: titleCase(pushName) });
+    lead.contato_nome = titleCase(pushName);
+  }
 
   // Robô / mensagem automática do provedor: registra e ignora (não gasta IA,
   // não conta como resposta e mantém os follow-ups para tentar chegar a uma pessoa)
@@ -399,9 +403,29 @@ async function onInbound({ pn, lid, text }) {
   if (!autoReply) await notifyOwner(`📩 ${leadLabel(lead)} respondeu:\n"${text.slice(0, 500)}"`);
 }
 
-function onOwnMessage({ pn, lid, text }) {
-  const lead = findLeadByJids({ pn, lid });
-  if (!lead) return;
+function onOwnMessage({ pn, lid, text, ts }) {
+  let lead = findLeadByJids({ pn, lid });
+  if (!lead) {
+    // você iniciou uma conversa pelo celular com alguém que não é lead:
+    // vira uma "conversa manual" (só mensagens recentes, para não importar o histórico antigo)
+    const recent = !ts || Date.now() / 1000 - ts < 15 * 60;
+    if (!pn || !recent || !getSetting('capturar_conversas_manuais')) return;
+    const digits = jidToDigits(pn);
+    const phone = normalizeBR(digits) || digits;
+    const own = normalizeBR(String(getSetting('numero_dono') || ''));
+    if (own && own === normalizeBR(digits)) return; // mensagem para você mesmo
+    const id = insertLead({
+      telefone: phone,
+      whatsapp_jid: pn,
+      lid_jid: lid || null,
+      origem: 'conversa_manual',
+      status: 'contatado',
+      bot_active: 0,
+      enriched_at: nowStr(),
+    });
+    lead = getLead(id);
+    logActivity('conversa', `Nova conversa iniciada por você com ${formatBR(phone)} (veja em Conversas)`, id);
+  }
   addMessage(lead.id, 'out', 'manual', text);
   const upd = { last_outbound_at: nowStr(), bot_active: 0, pending_reply_at: null };
   if (lead.status === 'pronto') upd.status = 'contatado';
@@ -589,6 +613,32 @@ async function reminderTick() {
 
 // ------------------------------------------------------------- ações manuais
 
+/** Cria uma conversa manual pelo painel (número novo) e manda a 1ª mensagem. */
+export async function startManualConversation({ telefone, nome, empresa, texto, iaAssume, instrucao }) {
+  const br = normalizeBR(telefone);
+  if (!br) throw new Error('Telefone inválido. Use DDD + número.');
+  if (!wa.isReady()) throw new Error('WhatsApp não conectado');
+  const last8 = br.slice(-8);
+  let lead = db.prepare('SELECT * FROM leads WHERE telefone LIKE ? AND substr(telefone, 1, 2) = ?').get(`%${last8}`, br.slice(0, 2));
+  if (!lead) {
+    const id = insertLead({
+      telefone: br,
+      contato_nome: nome ? titleCase(nome) : null,
+      empresa: empresa || null,
+      origem: 'conversa_manual',
+      status: 'contatado',
+      bot_active: 0,
+      enriched_at: nowStr(),
+    });
+    lead = getLead(id);
+  }
+  const ok = await sendToLead(lead, texto, 'manual');
+  if (!ok) throw new Error('Este número não tem WhatsApp');
+  updateLead(lead.id, { status: ['pronto', 'novo', 'invalido', 'perdido'].includes(lead.status) ? 'contatado' : lead.status, bot_active: iaAssume ? 1 : 0, ia_instrucao: instrucao || lead.ia_instrucao || null });
+  logActivity('conversa', `Você iniciou conversa com ${leadLabel(getLead(lead.id))}${iaAssume ? ' (IA assume quando responder)' : ''}`, lead.id);
+  return lead.id;
+}
+
 export async function sendManual(leadId, text) {
   const lead = getLead(leadId);
   if (!lead) throw new Error('Lead não encontrado');
@@ -646,3 +696,6 @@ export function startEngine() {
   setTimeout(() => safe(autoImportTick, 'importacao'), 10 * 60000);
   setInterval(() => safe(autoImportTick, 'importacao'), 3600000);
 }
+
+// usado nos testes automáticos
+export const _test = { onOwnMessage, onInbound };
