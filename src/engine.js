@@ -433,7 +433,9 @@ export async function processReply(lead) {
   }
   const upd = {};
   if (decision.contact_name && decision.contact_name.length > 1 && !/^\d+$/.test(decision.contact_name)) {
-    if (!fresh.contato_nome || firstName(fresh.contato_nome) !== firstName(decision.contact_name)) {
+    // só preenche se não houver nome: o nome do cadastro é o do dono, e quem responde
+    // pode ser um atendente (não pode apagar o nome do dono)
+    if (!fresh.contato_nome) {
       upd.contato_nome = titleCase(decision.contact_name);
     }
   }

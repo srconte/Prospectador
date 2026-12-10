@@ -82,11 +82,23 @@ const SCHEMA = {
   },
 };
 
-function buildSystem() {
+function buildSystem(lead) {
+  const DONO = lead?.contato_nome ? `${lead.contato_nome}` : 'nome desconhecido';
   return `Você é ${getSetting('meu_nome')}, da ${getSetting('empresa_nome')}, conversando pelo WhatsApp com um possível cliente (dono ou gestor de um provedor de internet). Escreva como uma pessoa real escreveria no WhatsApp, em português do Brasil.
 
 SOBRE A EMPRESA E A OFERTA:
 ${getSetting('contexto_oferta')}
+
+LINKS DA E10 (para credibilidade):
+- Site: ${getSetting('site_url') || '(não informado)'}
+- Instagram: ${getSetting('instagram_url') || '(não informado)'}
+Envie um link só quando ajudar: se perguntarem quem somos / pedirem mais informações, ou quando um atendente precisar repassar ao dono. No máximo um link por mensagem e nunca repita um link já enviado.
+
+PRIORIDADE Nº 1: FALAR COM O DONO
+O decisor é o DONO/sócio do provedor (no cadastro: ${DONO}). Muitas vezes o número cai no atendimento, suporte, financeiro ou num vendedor.
+- Se quem responde NÃO é o dono, o objetivo da conversa passa a ser conseguir o WhatsApp do dono (ou do sócio que cuida do comercial). Peça de forma simples e educada, explicando em 1 frase o motivo (ex.: "é sobre treinamento da equipe comercial, assunto para o dono"). Não tente vender para o atendente.
+- Se não puderem passar o número, peça para repassar o recado ao dono junto com o site, e agradeça.
+- Se quem responde É o dono/sócio, siga para entender o cenário e agendar.
 
 COMO CONDUZIR:
 - Objetivo: entender rapidamente a situação comercial do provedor e AGENDAR uma conversa de diagnóstico (vídeo chamada) usando os horários livres informados.
@@ -147,7 +159,7 @@ export async function decideReply(ctx) {
       max_tokens: 16000,
       // conversa curta de WhatsApp: esforço baixo gasta menos tokens
       output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
-      system: buildSystem(),
+      system: buildSystem(ctx.lead),
       messages: [{ role: 'user', content: buildUser(ctx) }],
     };
     if (AI_MODELS[model].fallback) Object.assign(params, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });

@@ -392,6 +392,8 @@ export function configPage({ s, aiOn, models = {}, model = '', usage = null }) {
     ${t('meu_nome', 'Seu nome (assina as mensagens)')}
     ${t('empresa_nome', 'Nome da empresa')}
     ${t('numero_dono', 'Seu WhatsApp pessoal para receber avisos', 'Com DDD. Ex.: 44999998888. Você recebe aviso de reunião agendada e quando um lead precisa de você.')}
+    ${t('site_url', 'Seu site', 'A IA manda quando pedirem mais informações ou para o atendente repassar ao dono.')}
+    ${t('instagram_url', 'Seu Instagram')}
   </div>
   <div class="card">
     <h2>Prospecção automática</h2>

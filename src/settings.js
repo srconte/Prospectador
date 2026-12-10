@@ -10,6 +10,8 @@ export const DEFAULTS = {
   meu_nome: 'Eduardo',
   empresa_nome: 'E10 Educacional',
   numero_dono: '', // seu WhatsApp pessoal p/ receber avisos (ex: 5544999998888)
+  site_url: 'https://empresa.e10educacional.com/',
+  instagram_url: 'https://www.instagram.com/e10.educacional/',
 
   // --- Prospecção ---
   prospeccao_ativa: true,
