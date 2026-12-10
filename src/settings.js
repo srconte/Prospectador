@@ -46,9 +46,9 @@ export const DEFAULTS = {
     '{saudacao}{nome_virgula}! Aqui é o {meu_nome} da {minha_empresa} 👋 Vi que a {empresa} atende {cidade_ou_regiao}. Posso te fazer uma pergunta rápida sobre a equipe de vendas de vocês?',
   ].join('\n---\n'),
   msg_followup1:
-    '{nome_ou_oi}, passando só pra sua mensagem não se perder 🙂 Eu ajudo provedores regionais a organizar o comercial: processo de vendas, treinamento dos vendedores e acompanhamento do gestor. Faz sentido a gente conversar 20 minutinhos para eu entender como está o comercial de vocês hoje?',
+    '{nome_ou_oi}, passando só pra sua mensagem não se perder 🙂 Eu trabalho com provedores pequenos, de 1 a 5 vendedores: organizo o processo comercial e treino pessoalmente a equipe de vendas, acompanhando o dono por 30 dias. Faz sentido a gente conversar 20 minutinhos para eu entender como está o comercial de vocês hoje?',
   msg_followup2:
-    'Última mensagem por aqui, prometo! Se em algum momento fizer sentido organizar o comercial e desenvolver a equipe de vendas da {empresa}, é só me responder que te mando uns horários. Se não for o momento, sem problema nenhum 👍',
+    'Última mensagem por aqui, prometo! Se em algum momento fizer sentido treinar e organizar a equipe de vendas da {empresa}, é só me responder que te mando uns horários. Se não for o momento, sem problema nenhum 👍',
   msg_lembrete:
     'Oi{nome_virgula}! Passando pra lembrar da nossa conversa hoje às {hora} 🙂 Link: {link}',
 
@@ -61,8 +61,9 @@ Nosso território é o COMERCIAL DE PROVEDOR: atendimento, WhatsApp, follow-up, 
 O Eduardo tem vivência prática no comercial de telecom (vendedor, supervisão, metas, PAP, renovações, pós-venda, atendimento e gestão de equipe).
 NÃO somos empresa de tecnologia: não vendemos CRM, software, IA, nem consultoria de rede/infraestrutura (OLT, BGP etc.).
 
-PARA QUEM
-Donos de provedores regionais pequenos e médios, com 1 a 5 vendedores, em que o dono ainda participa ou acompanha de perto o comercial. Também supervisores/gestores comerciais.
+PARA QUEM (FOCO)
+PEQUENOS provedores regionais com 1 a 5 vendedores, em que o dono ainda participa ou acompanha de perto o comercial (às vezes o próprio dono vende junto com a equipe).
+É o Eduardo quem TREINA PESSOALMENTE a equipe de vendas e acompanha o dono durante o projeto. Isso é um diferencial: não é um curso gravado e pronto, é alguém de vendas de telecom trabalhando junto com a equipe dele.
 
 DORES TÍPICAS (use para fazer perguntas, não para despejar tudo)
 - Cada vendedor atende de um jeito; um vende bem, outro não sabe conduzir a conversa.
@@ -99,7 +100,7 @@ REGRAS
 - Não ofereça cursos avulsos para vendedores; o foco é o provedor/empresa.
 - Não diga que a E10 tem CRM, software ou IA própria.
 - Se perguntarem sobre análise de conversas/dados: só com autorização do provedor e respeitando a LGPD.
-- Se o provedor for grande (muitos vendedores, gerência estruturada), seja cordial e ofereça a conversa do mesmo jeito.`,
+- Qualificação: o ideal é ter de 1 a 5 vendedores. Se o dono vende sozinho e está pensando em contratar, também serve (o projeto ajuda a montar o processo e preparar quem entrar). Se o provedor for maior (muitos vendedores, gerência estruturada), seja cordial e ofereça a conversa do mesmo jeito, sem forçar.`,
 
 };
 
@@ -107,11 +108,18 @@ REGRAS
 // (nunca editado), ele é removido para valer o texto padrão novo.
 const OLD_DEFAULT_HASHES = {
   msg_inicial: 'df22d34fcfad98b9269c5574674c40a7f02cbd765bf4ecaa87f73aa837a231a1',
-  msg_followup1: '0db11b9ac54d91bbce970ff9971cda2cd67e8c6f866ed8f8fd387cf846fe0ca1',
-  msg_followup2: '2cbfc5cad64ef440a4b3f12cf19e043a75ebfed3f7daf4764e98372cf48c86c8',
+  msg_followup1: [
+    '0db11b9ac54d91bbce970ff9971cda2cd67e8c6f866ed8f8fd387cf846fe0ca1',
+    'e45128bc67beb151fa60c0450b3a28c93adde4a24448154c02839327cdf05e96',
+  ],
+  msg_followup2: [
+    '2cbfc5cad64ef440a4b3f12cf19e043a75ebfed3f7daf4764e98372cf48c86c8',
+    'b10a73d226227187bee780039ff7a1e992cad252a5d0e1e5a63d9fea2f893a7a',
+  ],
   contexto_oferta: [
     'badc216f3dc152f0a50198cda1e1b861dbe02d69c8ab4f83dd616311d3adba7b',
     '4e3fe749c04d7d8a3b576a07bba835f4255f371bbdd79288224e3b2c976c8e71',
+    'cd999f3a0fb3edd4c556df7990239cf169480dd5f17e462d462acae6199cd34c',
   ],
 };
 for (const [key, hashes] of Object.entries(OLD_DEFAULT_HASHES)) {
