@@ -4,6 +4,13 @@ import { displayCompany } from '../templates.js';
 
 const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+export const DIAS_LONGOS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const usd = (v) => `US$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
+
+/** Botão pequeno de pausar/retomar o robô de um lead. */
+function botButton(l, small = true) {
+  return `<form method="post" action="/leads/${l.id}/bot" class="inline-form"><input type="hidden" name="acao" value="${l.bot_active ? 'pausar' : 'retomar'}"><button class="btn ${small ? 'sm' : ''} ${l.bot_active ? '' : 'ok'}" title="${l.bot_active ? 'Parar mensagens automáticas para este contato' : 'Voltar a mandar mensagens automáticas para este contato'}">${l.bot_active ? '⏸ Parar' : '▶ Retomar'}</button></form>`;
+}
 
 function ufChecks(name, selected = []) {
   return `<div class="checks">${UFS.map((u) => `<label><input type="checkbox" name="${name}" value="${u}" ${selected.includes(u) ? 'checked' : ''}>${u}</label>`).join('')}</div>`;
@@ -13,10 +20,16 @@ function dayChecks(name, selected = []) {
 }
 
 // ------------------------------------------------------------------ painel
-export function dashboardPage({ counts, sentToday, limit, nextSendAt, inWindow, upcoming, activity, ai, wa, prospeccaoAtiva, replyRate, warnings }) {
+export function dashboardPage({ counts, sentToday, limit, nextSendAt, inWindow, upcoming, activity, ai, wa, prospeccaoAtiva, iaAtiva, usage, budget, maxDay, pausedLeads, replyRate, warnings }) {
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   return `
-<h1>Painel</h1>
+<div class="inline" style="justify-content:space-between;margin-bottom:12px">
+  <h1 style="margin:0">Painel</h1>
+  ${prospeccaoAtiva || iaAtiva
+    ? `<form method="post" action="/parar-tudo" class="inline-form"><input type="hidden" name="acao" value="parar"><button class="btn danger" data-confirm="Parar TODAS as mensagens automáticas (1ª mensagem, follow-ups e IA) até você religar?">⛔ Parar tudo</button></form>`
+    : `<form method="post" action="/parar-tudo" class="inline-form"><input type="hidden" name="acao" value="ligar"><button class="btn ok">▶ Ligar tudo de novo</button></form>`}
+</div>
+${!prospeccaoAtiva && !iaAtiva ? '<div class="flash err">⛔ Tudo parado: nenhuma mensagem automática está saindo. Clique em "Ligar tudo de novo" quando quiser voltar.</div>' : ''}
 ${warnings.map((w) => `<div class="flash warn">${w}</div>`).join('')}
 <div class="stats">
   <div class="stat"><b>${sentToday}/${limit}</b><span>1ªs mensagens hoje</span></div>
@@ -33,7 +46,10 @@ ${warnings.map((w) => `<div class="flash warn">${w}</div>`).join('')}
     <h2>Automação</h2>
     <p>Prospecção automática: <b>${prospeccaoAtiva ? '<span style="color:var(--ok)">LIGADA</span>' : '<span style="color:var(--err)">DESLIGADA</span>'}</b>
       <form method="post" action="/prospeccao/toggle" class="inline-form"><button class="btn sm">${prospeccaoAtiva ? 'Pausar' : 'Ligar'}</button></form></p>
-    <p>WhatsApp: <b>${esc(wa)}</b> · IA: <b>${ai ? 'configurada' : '<span style="color:var(--warn)">sem chave (respostas vão para você)</span>'}</b></p>
+    <p>IA respondendo sozinha: <b>${iaAtiva ? '<span style="color:var(--ok)">LIGADA</span>' : '<span style="color:var(--err)">DESLIGADA</span>'}</b>
+      <form method="post" action="/ia/toggle" class="inline-form"><button class="btn sm">${iaAtiva ? 'Pausar' : 'Ligar'}</button></form></p>
+    <p>WhatsApp: <b>${esc(wa)}</b> · IA: <b>${ai ? 'configurada' : '<span style="color:var(--warn)">sem chave (respostas vão para você)</span>'}</b>${pausedLeads ? ` · <a href="/leads?robo=pausado">${pausedLeads} contato(s) com robô parado</a>` : ''}</p>
+    <p>💰 Gasto da IA: hoje <b>${usd(usage.todayUsd)}</b> (${usage.todayCalls}${maxDay ? `/${maxDay}` : ''} respostas) · no mês <b>${usd(usage.monthUsd)}</b>${budget ? ` de ${usd(budget)}` : ''}</p>
     <p>Janela de envio agora: <b>${inWindow ? 'dentro do horário' : 'fora do horário'}</b><br>
     Próximo envio automático a partir de: <b>${esc(nextSendAt)}</b></p>
     <p class="muted small">Leads "novos" são enriquecidos sozinhos (telefone e sócio pelo CNPJ). Leads "prontos" recebem a 1ª mensagem dentro da janela de envio, com intervalos aleatórios, até o limite diário. Follow-ups saem sozinhos e param quando o lead responde.</p>
@@ -56,7 +72,8 @@ export function funnelPage({ byStatus, counts }) {
   <a class="t" href="/leads/${l.id}">${esc(displayCompany(l))}</a>
   <div class="m">${esc([l.cidade, l.uf].filter(Boolean).join('/'))}${l.acessos ? ` · ${l.acessos.toLocaleString('pt-BR')} clientes` : ''}</div>
   <div class="m">${esc(l.contato_nome || '')}</div>
-  <div class="m">${!l.bot_active ? '<span class="tag warn">robô pausado</span>' : ''}${l.followups_sent ? `<span class="tag">follow-up ${l.followups_sent}</span>` : ''}${l.pending_reply_at ? '<span class="tag">IA respondendo</span>' : ''}</div>
+  <div class="m">${!l.bot_active ? '<span class="tag warn">robô parado</span>' : ''}${l.followups_sent ? `<span class="tag">follow-up ${l.followups_sent}</span>` : ''}${l.pending_reply_at ? '<span class="tag">IA respondendo</span>' : ''}</div>
+  ${['contatado', 'respondeu', 'agendado', 'pronto'].includes(l.status) ? `<div class="m" style="margin-top:4px">${botButton(l)}</div>` : ''}
   ${l.last_body ? `<div class="last">${l.last_dir === 'in' ? '💬 ' : '➡️ '}${esc(l.last_body.slice(0, 110))}</div>` : ''}
 </div>`;
   return `
@@ -73,7 +90,7 @@ ${FUNNEL.map(
 }
 
 // ------------------------------------------------------------------- leads
-export function leadsPage({ leads, q, status, total }) {
+export function leadsPage({ leads, q, status, robo = '', total }) {
   return `
 <div class="inline" style="justify-content:space-between;margin-bottom:12px">
   <h1 style="margin:0">Leads <span class="muted small">(${total})</span></h1>
@@ -81,17 +98,19 @@ export function leadsPage({ leads, q, status, total }) {
 </div>
 <form class="card inline" method="get">
   <input type="search" name="q" placeholder="Buscar empresa, cidade, contato, telefone, CNPJ" value="${esc(q)}" style="flex:1;min-width:240px;margin:0">
+  <select name="robo" style="width:auto;margin:0"><option value="">Robô: todos</option><option value="pausado" ${robo === 'pausado' ? 'selected' : ''}>Robô parado</option><option value="ativo" ${robo === 'ativo' ? 'selected' : ''}>Robô ativo</option></select>
   <select name="status" style="width:auto;margin:0"><option value="">Todos os status</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${status === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
   <button class="btn">Filtrar</button>
 </form>
 <div class="card" style="padding:0;overflow-x:auto">
 <table>
-<tr><th>Empresa</th><th>Cidade</th><th>Contato</th><th>Telefone</th><th>Clientes</th><th>Status</th><th>Atualizado</th></tr>
+<tr><th>Empresa</th><th>Cidade</th><th>Contato</th><th>Telefone</th><th>Clientes</th><th>Status</th><th>Robô</th><th>Atualizado</th></tr>
 ${leads
   .map(
     (l) => `<tr><td><a href="/leads/${l.id}">${esc(displayCompany(l))}</a><div class="muted small">${esc(l.empresa || '')}</div></td>
 <td>${esc([l.cidade, l.uf].filter(Boolean).join('/'))}</td><td>${esc(l.contato_nome || '')}</td><td>${esc(formatBR(l.telefone))}</td>
-<td>${l.acessos ? l.acessos.toLocaleString('pt-BR') : ''}</td><td>${statusBadge(l.status)}${l.invalid_reason ? `<div class="muted small">${esc(l.invalid_reason)}</div>` : ''}</td><td class="muted small">${fmtDate(l.updated_at)}</td></tr>`,
+<td>${l.acessos ? l.acessos.toLocaleString('pt-BR') : ''}</td><td>${statusBadge(l.status)}${l.invalid_reason ? `<div class="muted small">${esc(l.invalid_reason)}</div>` : ''}</td>
+<td>${['invalido', 'perdido', 'ganho'].includes(l.status) ? '' : botButton(l)}</td><td class="muted small">${fmtDate(l.updated_at)}</td></tr>`,
   )
   .join('')}
 </table>
@@ -120,11 +139,12 @@ export function leadPage({ lead, messages, meetings, waReady, simulado, aiOn }) 
   <h1 style="margin:0">${esc(displayCompany(lead))} ${statusBadge(lead.status)}</h1>
   <div class="inline">
     ${lead.status === 'pronto' || lead.status === 'novo' ? `<form method="post" action="/leads/${lead.id}/primeira" class="inline-form"><button class="btn primary" ${waReady ? '' : 'disabled'}>Enviar 1ª mensagem agora</button></form>` : ''}
-    <form method="post" action="/leads/${lead.id}/bot" class="inline-form"><button class="btn">${lead.bot_active ? '⏸ Pausar robô neste lead' : '▶ Reativar robô neste lead'}</button></form>
+    ${botButton(lead, false)}
+    <form method="post" action="/leads/${lead.id}/recomecar" class="inline-form"><button class="btn" data-confirm="Recomeçar este contato do zero? Ele volta para a fila e recebe a 1ª mensagem de novo (o histórico da conversa continua salvo).">↺ Recomeçar do zero</button></form>
     <form method="post" action="/leads/${lead.id}/excluir" class="inline-form"><button class="btn danger" data-confirm="Excluir este lead e todo o histórico?">Excluir</button></form>
   </div>
 </div>
-${!lead.bot_active ? '<div class="flash warn">Robô pausado para este lead: nenhuma mensagem automática (follow-up ou IA) será enviada. Você conduz a conversa.</div>' : ''}
+${!lead.bot_active ? '<div class="flash warn">⏸ Robô parado para este contato: nenhuma mensagem automática (follow-up ou IA) vai para ele. Você conduz a conversa. Clique em "▶ Retomar" para a IA voltar a responder.</div>' : ''}
 ${lead.opt_out ? '<div class="flash err">Este lead pediu para não receber mensagens.</div>' : ''}
 <div class="grid g2">
   <div>
@@ -223,7 +243,10 @@ export function importPage({ summary, job, anatelUrl, settings }) {
 // ------------------------------------------------------------------ agenda
 export function agendaPage({ meetings, slots, settings }) {
   return `
-<h1>Agenda</h1>
+<div class="inline" style="justify-content:space-between;margin-bottom:12px">
+  <h1 style="margin:0">Agenda</h1>
+  <a class="btn primary" href="/disponibilidade">📅 Minha disponibilidade</a>
+</div>
 <div class="grid g2">
   <div class="card">
     <h2>Reuniões</h2>
@@ -243,8 +266,84 @@ ${m.status === 'agendada' ? `<form method="post" action="/reunioes/${m.id}/statu
   <div class="card">
     <h2>Próximos horários livres oferecidos pela IA</h2>
     <ul>${slots.map((s) => `<li>${esc(s)}</li>`).join('') || '<li class="muted">Nenhum horário livre na janela configurada.</li>'}</ul>
-    <p class="muted small">Horários: ${esc(settings.reuniao_horarios)} · duração ${settings.reuniao_duracao_min} min · antecedência mínima ${settings.reuniao_antecedencia_horas}h.
-    ${settings.agenda_ics_url ? 'Conflitos com seu Google Agenda são evitados.' : 'Dica: configure o endereço secreto iCal do Google Agenda em Configurações para evitar conflitos.'}</p>
+    <p class="muted small">Duração ${settings.reuniao_duracao_min} min · antecedência mínima ${settings.reuniao_antecedencia_horas}h.
+    ${settings.agenda_ics_url ? 'Conflitos com seu Google Agenda são evitados.' : ''} Para mudar seus horários ou bloquear um dia, abra <a href="/disponibilidade">Minha disponibilidade</a>.</p>
+  </div>
+</div>`;
+}
+
+// ------------------------------------------------------- disponibilidade
+export function availabilityPage({ week, byDay, bloqueios, s }) {
+  const p = (n) => String(n).padStart(2, '0');
+  const ymd = (d) => `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  const hm = (d) => `${p(d.getHours())}:${p(d.getMinutes())}`;
+  const dur = Number(s.reuniao_duracao_min) || 30;
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const t = (k, label, help = '', type = 'text') => `<label>${label}${help ? `<small>${help}</small>` : ''}<input type="${type}" name="${k}" value="${esc(s[k])}"></label>`;
+  const blockBtn = (d) => {
+    const e = new Date(d.getTime() + dur * 60000);
+    return `<form method="post" action="/disponibilidade/bloquear" class="inline-form"><input type="hidden" name="data" value="${ymd(d)}"><input type="hidden" name="de" value="${hm(d)}"><input type="hidden" name="ate" value="${hm(e)}"><input type="hidden" name="motivo" value="Bloqueado pela lista"><button class="btn sm" title="Bloquear este horário">${hm(d)} ✕</button></form>`;
+  };
+  return `
+<div class="inline" style="justify-content:space-between;margin-bottom:12px">
+  <h1 style="margin:0">📅 Minha disponibilidade</h1>
+  <a class="btn" href="/agenda">← Agenda</a>
+</div>
+<p class="muted">A IA só oferece aos leads horários que estão <b>dentro dos seus horários de atendimento</b>, que <b>não estão bloqueados</b> e que não têm outra reunião. Se você ligar o Google Agenda (abaixo), ela também pula os compromissos de lá.</p>
+<div class="grid g2">
+  <form class="card" method="post" action="/disponibilidade">
+    <h2>1. Horários em que posso fazer reunião</h2>
+    <p class="muted small">Marque os dias e escreva os horários. Exemplo: <code>09:00-12:00, 14:00-18:00</code> (manhã e tarde) ou <code>14:00-17:00</code> (só à tarde).</p>
+    <table>
+      ${order
+        .map(
+          (d) => `<tr><td style="width:120px"><label style="display:flex;gap:6px;align-items:center;margin:0"><input type="hidden" name="atende_${d}" value="false"><input type="checkbox" name="atende_${d}" value="true" ${week[d] ? 'checked' : ''}> ${DIAS_LONGOS[d]}</label></td>
+<td><input type="text" name="horas_${d}" value="${esc(week[d] || '')}" placeholder="${d === 0 || d === 6 ? 'não atendo' : '09:00-12:00, 14:00-18:00'}" style="margin:0"></td></tr>`,
+        )
+        .join('')}
+    </table>
+    <div class="grid g2" style="margin-top:12px">
+      ${t('reuniao_duracao_min', 'Duração da reunião (min)', '', 'number')}
+      ${t('reuniao_antecedencia_horas', 'Antecedência mínima (horas)', 'Ex.: 3 = não marca nada nas próximas 3h', 'number')}
+      ${t('reuniao_janela_dias', 'Oferecer horários dos próximos (dias)', '', 'number')}
+      ${t('lembrete_minutos_antes', 'Lembrete ao lead (min antes, 0 = não)', '', 'number')}
+    </div>
+    ${t('reuniao_link', 'Link fixo da reunião (Google Meet / Zoom)', 'Enviado ao lead na confirmação e no lembrete.')}
+    ${t('agenda_ics_url', 'Google Agenda (opcional): endereço secreto iCal', 'No computador: Google Agenda → ⚙ Configurações → clique na sua agenda → "Endereço secreto no formato iCal" → copie e cole aqui. Assim a IA nunca marca em cima de um compromisso seu.')}
+    <button class="btn primary">Salvar horários</button>
+  </form>
+  <div>
+    <form class="card" method="post" action="/disponibilidade/bloquear">
+      <h2>2. Bloquear um dia ou período</h2>
+      <p class="muted small">Folga, viagem, médico, outro compromisso... Deixe as horas em branco para bloquear o dia inteiro.</p>
+      <div class="grid g2">
+        <label>De (data)<input type="date" name="data" required></label>
+        <label>Até (data)<small>Em branco = mesmo dia</small><input type="date" name="data_fim"></label>
+        <label>Das (hora)<input type="time" name="de"></label>
+        <label>Até (hora)<input type="time" name="ate"></label>
+      </div>
+      <label>Motivo (opcional)<input type="text" name="motivo" placeholder="Ex.: viagem"></label>
+      <button class="btn primary">Bloquear</button>
+      ${bloqueios.length ? `<h3>Bloqueios ativos</h3><table>${bloqueios
+        .map(
+          (b) => `<tr><td>${fmtDate(b.inicio)} → ${fmtDate(b.fim)}</td><td class="muted small">${esc(b.motivo || '')}</td>
+<td><form method="post" action="/disponibilidade/bloqueios/${b.id}/remover" class="inline-form"><button class="btn sm">Desbloquear</button></form></td></tr>`,
+        )
+        .join('')}</table>` : '<p class="muted small">Nenhum bloqueio.</p>'}
+    </form>
+    <div class="card">
+      <h2>3. Horários livres nos próximos 14 dias</h2>
+      <p class="muted small">É daqui que a IA escolhe o que oferecer. Clique num horário para bloqueá-lo, ou em "Bloquear dia".</p>
+      ${byDay.length
+        ? byDay
+            .map(
+              (g) => `<div style="margin-bottom:10px"><b>${DIAS_LONGOS[g.date.getDay()]} ${p(g.date.getDate())}/${p(g.date.getMonth() + 1)}</b>
+<form method="post" action="/disponibilidade/bloquear" class="inline-form"><input type="hidden" name="data" value="${ymd(g.date)}"><input type="hidden" name="motivo" value="Dia bloqueado"><button class="btn sm danger">Bloquear dia</button></form>
+<div class="inline" style="gap:4px;margin-top:4px">${g.slots.map(blockBtn).join('')}</div></div>`,
+            )
+            .join('')
+        : '<p class="muted">Nenhum horário livre. Confira os horários de atendimento ao lado.</p>'}
+    </div>
   </div>
 </div>`;
 }
@@ -280,7 +379,7 @@ export function whatsappPage({ mode }) {
 }
 
 // ------------------------------------------------------------------ config
-export function configPage({ s, aiOn }) {
+export function configPage({ s, aiOn, models = {}, model = '', usage = null }) {
   const t = (k, label, help = '', type = 'text') => `<label>${label}${help ? `<small>${help}</small>` : ''}<input type="${type}" name="${k}" value="${esc(s[k])}"></label>`;
   const ta = (k, label, help = '', rows = 5) => `<label>${label}${help ? `<small>${help}</small>` : ''}<textarea name="${k}" rows="${rows}">${esc(s[k])}</textarea></label>`;
   const cb = (k, label) => `<label style="display:flex;gap:6px;align-items:center"><input type="hidden" name="${k}" value="false"><input type="checkbox" name="${k}" value="true" ${s[k] ? 'checked' : ''}> ${label}</label>`;
@@ -335,6 +434,15 @@ export function configPage({ s, aiOn }) {
     <h2>IA (respostas e agendamento)</h2>
     ${aiOn ? '<div class="flash">Chave da IA configurada.</div>' : '<div class="flash warn">Defina ANTHROPIC_API_KEY no arquivo .env para a IA responder e agendar sozinha. Sem ela, você recebe um aviso e responde pelo painel ou celular.</div>'}
     ${cb('ia_ativa', 'IA responde automaticamente')}
+    <h3>💰 Controle de gasto</h3>
+    ${usage ? `<p class="small">Gasto até agora: hoje <b>${usd(usage.todayUsd)}</b> (${usage.todayCalls} respostas) · neste mês <b>${usd(usage.monthUsd)}</b> (${usage.monthCalls} respostas)</p>` : ''}
+    <label>Modelo da IA<small>Quanto mais barato, mais simples a conversa. Para 5 a 10 leads por dia o gasto costuma ser de poucos dólares por mês em qualquer um.</small>
+      <select name="ia_modelo">${Object.entries(models).map(([k, v]) => `<option value="${k}" ${k === model ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>
+    <div class="grid g2">
+      ${t('ia_orcamento_mensal_usd', 'Gasto máximo por mês (US$)', 'Ao atingir, a IA para e as respostas vão para você.', 'number')}
+      ${t('ia_limite_diario', 'Máximo de respostas da IA por dia', 'Somando todos os leads.', 'number')}
+      ${t('ia_max_por_lead_dia', 'Máximo de respostas por lead em 24h', 'Evita conversa infinita com robô de atendimento.', 'number')}
+    </div>
     ${ta('contexto_oferta', 'Sobre a sua oferta (a IA usa isso para conversar)', 'Descreva a E10, a mentoria, os pacotes, diferenciais, para quem é, o que NÃO dizer etc.', 12)}
     <div class="grid g2">
       ${t('resposta_hora_inicio', 'IA responde a partir de', '', 'time')}
@@ -344,16 +452,8 @@ export function configPage({ s, aiOn }) {
   </div>
   <div class="card">
     <h2>Agenda de reuniões</h2>
-    <div class="grid g2">
-      ${t('reuniao_duracao_min', 'Duração (min)', '', 'number')}
-      ${t('reuniao_antecedencia_horas', 'Antecedência mínima (horas)', '', 'number')}
-      ${t('reuniao_janela_dias', 'Oferecer horários dos próximos (dias)', '', 'number')}
-      ${t('lembrete_minutos_antes', 'Lembrete ao lead (min antes, 0 = não)', '', 'number')}
-    </div>
-    ${t('reuniao_horarios', 'Horários disponíveis', 'Ex.: 09:00-12:00,14:00-18:00')}
-    <label>Dias com reunião${dayChecks('reuniao_dias', s.reuniao_dias)}</label>
-    ${t('reuniao_link', 'Link fixo da reunião (Google Meet / Zoom)', 'Enviado ao lead na confirmação e no lembrete.')}
-    ${t('agenda_ics_url', 'Endereço secreto iCal do Google Agenda (opcional)', 'Google Agenda → Configurações → sua agenda → "Endereço secreto no formato iCal". Evita marcar em horário ocupado.')}
+    <p>Os dias e horários em que você atende, os bloqueios (folga, viagem, compromisso), a duração da reunião e o link do Meet ficam na página <b>Minha disponibilidade</b>.</p>
+    <a class="btn" href="/disponibilidade">📅 Abrir Minha disponibilidade</a>
   </div>
 </div>
 <button class="btn primary" style="font-size:15px;padding:10px 24px">Salvar configurações</button>

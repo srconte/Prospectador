@@ -10,7 +10,7 @@ import * as wa from './whatsapp.js';
 import { lookupCnpj } from './sources/cnpj.js';
 import { runAnatelJob, job as anatelJob, summaryInfo } from './sources/anatel.js';
 import { setSetting } from './settings.js';
-import { decideReply, leadLabel } from './ai.js';
+import { decideReply, leadLabel, aiUsageStats } from './ai.js';
 import { detectBot } from './botDetect.js';
 import { getFreeSlots, slotId, formatSlot, bookMeeting, isSlotFree, googleCalendarLink } from './calendar.js';
 
@@ -105,7 +105,7 @@ function nextReadyLead(skipIds) {
   const skip = skipIds.length ? `AND id NOT IN (${skipIds.join(',')})` : '';
   return db
     .prepare(
-      `SELECT * FROM leads WHERE status = 'pronto' AND opt_out = 0 AND telefone IS NOT NULL ${skip}
+      `SELECT * FROM leads WHERE status = 'pronto' AND opt_out = 0 AND bot_active = 1 AND telefone IS NOT NULL ${skip}
        ORDER BY ${ufOrder} (contato_nome IS NULL), COALESCE(acessos, 0) DESC, id LIMIT 1`,
     )
     .get(...ufs);
@@ -338,15 +338,23 @@ export async function processReply(lead) {
   const history = getMessages(lead.id).slice(-40);
   if (!history.length || history.at(-1).direction !== 'in') return;
 
-  // Limite de segurança: no máximo N respostas da IA por lead em 24h
-  const MAX_IA_24H = 6;
+  // Limites de gasto: por lead em 24h, total do dia e orçamento do mês
+  const maxLead = Number(getSetting('ia_max_por_lead_dia')) || 5;
   const aiCount = db
-    .prepare("SELECT COUNT(*) n FROM messages WHERE lead_id = ? AND kind = 'ai' AND created_at >= ?")
+    .prepare("SELECT COUNT(*) n FROM ai_usage WHERE lead_id = ? AND created_at >= ?")
     .get(lead.id, nowStr(new Date(Date.now() - DAY))).n;
-  if (aiCount >= MAX_IA_24H) {
+  const usage = aiUsageStats();
+  const maxDay = Number(getSetting('ia_limite_diario')) || 0;
+  const budget = Number(getSetting('ia_orcamento_mensal_usd')) || 0;
+  let stopReason = null;
+  if (aiCount >= maxLead) stopReason = `a IA já respondeu ${maxLead} vezes este lead nas últimas 24h (pode ser outro robô)`;
+  else if (maxDay && usage.todayCalls >= maxDay) stopReason = `limite diário da IA atingido (${maxDay} respostas hoje)`;
+  else if (budget && usage.monthUsd >= budget) stopReason = `orçamento mensal da IA atingido (US$ ${usage.monthUsd.toFixed(2)} de US$ ${budget})`;
+  if (stopReason) {
     updateLead(lead.id, { bot_active: 0 });
-    logActivity('ia', `${leadLabel(lead)}: limite de ${MAX_IA_24H} respostas da IA em 24h atingido; robô pausado`, lead.id);
-    await notifyOwner(`🙋 ${leadLabel(lead)}: a IA já respondeu ${MAX_IA_24H} vezes hoje e foi pausada para este lead (pode ser outro robô). Confira a conversa no painel.`);
+    logActivity('ia', `${leadLabel(lead)}: ${stopReason}; robô pausado neste lead`, lead.id);
+    const last = history.at(-1).body;
+    await notifyOwner(`🙋 ${leadLabel(lead)} respondeu e precisa de você: ${stopReason}.\nÚltima mensagem: "${last.slice(0, 300)}"`);
     return;
   }
 

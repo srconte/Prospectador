@@ -1,8 +1,46 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { getSetting } from './settings.js';
 import { displayCompany, firstName } from './templates.js';
+import { db, nowStr } from './db.js';
 
-const MODEL = process.env.AI_MODEL || 'claude-opus-5-5';
+/** Modelos que podem ser escolhidos no painel (preço em US$ por milhão de tokens). */
+export const AI_MODELS = {
+  'claude-opus-5-5': { label: 'Claude Opus 5.5 (melhor qualidade)', in: 4, out: 20, fallback: true },
+  'claude-sonnet-5-5': { label: 'Claude Sonnet 5.5 (equilibrado)', in: 2, out: 10, fallback: true },
+  'claude-haiku-5-5': { label: 'Claude Haiku 5.5 (mais barato)', in: 0.1, out: 0.5, fallback: false },
+};
+const DEFAULT_MODEL = 'claude-opus-5-5';
+
+export function currentModel() {
+  const m = getSetting('ia_modelo') || process.env.AI_MODEL || DEFAULT_MODEL;
+  return AI_MODELS[m] ? m : DEFAULT_MODEL;
+}
+
+function priceOf(model) {
+  const key = Object.keys(AI_MODELS).find((k) => String(model || '').startsWith(k));
+  return AI_MODELS[key] || AI_MODELS[DEFAULT_MODEL];
+}
+
+function recordUsage(leadId, response) {
+  const u = response.usage || {};
+  const input = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+  const output = u.output_tokens || 0;
+  const p = priceOf(response.model);
+  const cost = (input * p.in + output * p.out) / 1e6;
+  db.prepare('INSERT INTO ai_usage (lead_id, model, input_tokens, output_tokens, cost_usd, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(leadId ?? null, response.model || '', input, output, cost, nowStr());
+}
+
+/** Uso da IA: hoje e no mês atual. */
+export function aiUsageStats() {
+  const now = new Date();
+  const today = nowStr(now).slice(0, 10);
+  const month = today.slice(0, 7);
+  const q = (prefix) => db.prepare('SELECT COUNT(*) n, COALESCE(SUM(cost_usd), 0) usd FROM ai_usage WHERE created_at LIKE ?').get(`${prefix}%`);
+  const d = q(today);
+  const m = q(month);
+  return { todayCalls: d.n, todayUsd: d.usd, monthCalls: m.n, monthUsd: m.usd };
+}
 
 export function aiAvailable() {
   return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
@@ -97,15 +135,22 @@ Decida a próxima ação e escreva a resposta para a última mensagem do LEAD.`;
 export async function decideReply(ctx) {
   if (!aiAvailable()) return ruleBased(ctx);
   try {
-    const response = await getClient().beta.messages.create({
-      model: MODEL,
+    const model = currentModel();
+    const params = {
+      model,
       max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
+      // conversa curta de WhatsApp: esforço baixo gasta menos tokens
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
       system: buildSystem(),
       messages: [{ role: 'user', content: buildUser(ctx) }],
-    });
+    };
+    if (AI_MODELS[model].fallback) Object.assign(params, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
+    const response = await getClient().beta.messages.create(params);
+    try {
+      recordUsage(ctx.lead?.id, response);
+    } catch (e) {
+      console.error('IA: falha ao registrar uso', e.message);
+    }
     if (response.stop_reason === 'refusal' || response.stop_reason === 'max_tokens') {
       return { ...ruleBased(ctx), handoff: true, summary: `IA não respondeu (${response.stop_reason}).` };
     }

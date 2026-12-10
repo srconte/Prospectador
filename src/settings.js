@@ -37,11 +37,16 @@ export const DEFAULTS = {
   resposta_hora_inicio: '07:30',
   resposta_hora_fim: '21:30',
   resposta_espera_segundos: 60, // espera o lead terminar de digitar antes de responder
+  ia_modelo: 'claude-opus-5-5',
+  ia_limite_diario: 40, // respostas da IA por dia (todos os leads somados)
+  ia_max_por_lead_dia: 5, // respostas da IA por lead em 24h
+  ia_orcamento_mensal_usd: 15, // gasto máximo da IA no mês (US$)
 
   // --- Agenda ---
   reuniao_duracao_min: 30,
   reuniao_dias: [1, 2, 3, 4, 5],
   reuniao_horarios: '09:00-12:00,14:00-18:00',
+  horarios_semana: {}, // { "1": "09:00-12:00,14:00-18:00", ... } (vazio = usa reuniao_dias/reuniao_horarios)
   reuniao_antecedencia_horas: 3,
   reuniao_janela_dias: 7,
   reuniao_link: '', // link fixo do Google Meet / Zoom

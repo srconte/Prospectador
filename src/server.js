@@ -9,14 +9,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { db, DATA_DIR, nowStr, getLead, insertLead, updateLead, getMessages, logActivity } from './db.js';
+import { db, DATA_DIR, nowStr, parseLocal, getLead, insertLead, updateLead, getMessages, logActivity } from './db.js';
 import { DEFAULTS, getAllSettings, getSetting, setSetting, coerceSetting } from './settings.js';
 import * as wa from './whatsapp.js';
-import { aiAvailable } from './ai.js';
+import { aiAvailable, aiUsageStats, AI_MODELS, currentModel } from './ai.js';
 import { startEngine, autoImportTick, engineState, sentTodayCount, inSendWindow, sendManual, sendFirstNow, simulateLeadMessage } from './engine.js';
 import { runAnatelJob, job as anatelJob, summaryInfo, ANATEL_URL } from './sources/anatel.js';
 import { importCsv } from './sources/csvImport.js';
-import { getFreeSlots, formatSlot, bookMeeting, googleCalendarLink, meetingIcs } from './calendar.js';
+import { getFreeSlots, getAllFreeSlots, getWeekHoursText, parseRanges, formatSlot, bookMeeting, googleCalendarLink, meetingIcs } from './calendar.js';
 import { normalizeBR, onlyDigits } from './phone.js';
 import { titleCase } from './templates.js';
 import { layout, loginPage, STATUS } from './views/layout.js';
@@ -95,6 +95,7 @@ function page(req, res, { title, active, body }) {
   res.send(layout({ title, active, body, flash: f, waStatus: wa.state.status }));
 }
 const back = (req, fallback = '/') => req.get('Referer') || fallback;
+const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const statusCounts = () => Object.fromEntries(db.prepare('SELECT status, COUNT(*) n FROM leads GROUP BY status').all().map((r) => [r.status, r.n]));
 
 // ------------------------------------------------------------------ painel
@@ -125,10 +126,30 @@ app.get('/', async (req, res) => {
       ai: aiAvailable(),
       wa: wa.state.status,
       prospeccaoAtiva: getSetting('prospeccao_ativa'),
+      iaAtiva: getSetting('ia_ativa'),
+      usage: aiUsageStats(),
+      budget: Number(getSetting('ia_orcamento_mensal_usd')) || 0,
+      maxDay: Number(getSetting('ia_limite_diario')) || 0,
+      pausedLeads: db.prepare("SELECT COUNT(*) n FROM leads WHERE bot_active = 0 AND status IN ('contatado','respondeu','agendado')").get().n,
       replyRate: contacted ? `${Math.round((replied / contacted) * 100)}%` : '-',
       warnings,
     }),
   });
+});
+
+app.post('/parar-tudo', (req, res) => {
+  const ligar = req.body.acao === 'ligar';
+  setSetting('prospeccao_ativa', ligar);
+  setSetting('ia_ativa', ligar);
+  logActivity('sistema', ligar ? 'Automação religada (envios e IA)' : 'PARAR TUDO: envios automáticos e IA desligados');
+  flash(req, ligar ? 'Tudo ligado de novo: envios automáticos e IA.' : 'Tudo parado: nenhuma mensagem automática sai (1ª mensagem, follow-up ou IA) até você religar.', ligar ? 'ok' : 'warn');
+  res.redirect(back(req, '/'));
+});
+
+app.post('/ia/toggle', (req, res) => {
+  setSetting('ia_ativa', !getSetting('ia_ativa'));
+  flash(req, getSetting('ia_ativa') ? 'IA ligada: ela volta a responder os leads.' : 'IA pausada: as respostas dos leads vão para você.');
+  res.redirect(back(req, '/'));
 });
 
 app.post('/prospeccao/toggle', (req, res) => {
@@ -159,8 +180,11 @@ app.get('/funil', (req, res) => {
 app.get('/leads', (req, res) => {
   const q = String(req.query.q || '').trim();
   const status = String(req.query.status || '');
+  const robo = String(req.query.robo || '');
   const where = [];
   const params = [];
+  if (robo === 'pausado') where.push("bot_active = 0 AND status NOT IN ('invalido','perdido','ganho')");
+  if (robo === 'ativo') where.push('bot_active = 1');
   if (status) {
     where.push('status = ?');
     params.push(status);
@@ -174,7 +198,7 @@ app.get('/leads', (req, res) => {
   const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const total = db.prepare(`SELECT COUNT(*) n FROM leads ${w}`).get(...params).n;
   const leads = db.prepare(`SELECT * FROM leads ${w} ORDER BY updated_at DESC LIMIT 500`).all(...params);
-  page(req, res, { title: 'Leads', active: '/leads', body: pages.leadsPage({ leads, q, status, total }) });
+  page(req, res, { title: 'Leads', active: '/leads', body: pages.leadsPage({ leads, q, status, robo, total }) });
 });
 
 app.get('/leads/novo', (req, res) => page(req, res, { title: 'Novo lead', active: '/leads', body: pages.newLeadPage() }));
@@ -296,8 +320,35 @@ app.post('/leads/:id/simular', async (req, res) => {
 app.post('/leads/:id/bot', (req, res) => {
   const lead = getLead(req.params.id);
   if (!lead) return res.status(404).send('Lead não encontrado');
-  updateLead(lead.id, { bot_active: lead.bot_active ? 0 : 1, pending_reply_at: null });
-  flash(req, lead.bot_active ? 'Robô pausado para este lead.' : 'Robô reativado para este lead.');
+  const ativar = req.body.acao ? req.body.acao === 'retomar' : !lead.bot_active;
+  const upd = { bot_active: ativar ? 1 : 0, pending_reply_at: null };
+  if (ativar && lead.status === 'respondeu' && getSetting('ia_ativa')) {
+    // se a última mensagem é do lead e ninguém respondeu, a IA responde agora
+    const last = db.prepare('SELECT direction, kind FROM messages WHERE lead_id = ? ORDER BY id DESC LIMIT 1').get(lead.id);
+    if (last && last.direction === 'in' && last.kind !== 'bot') upd.pending_reply_at = nowStr();
+  }
+  updateLead(lead.id, upd);
+  const nome = lead.nome_fantasia || lead.empresa;
+  logActivity('robo', `${nome}: robô ${ativar ? 'retomado' : 'pausado'} por você`, lead.id);
+  flash(req, ativar ? `Robô retomado para ${nome}.` : `Robô pausado para ${nome}: nenhuma mensagem automática vai para este contato.`);
+  res.redirect(back(req, `/leads/${lead.id}`));
+});
+
+app.post('/leads/:id/recomecar', (req, res) => {
+  const lead = getLead(req.params.id);
+  if (!lead) return res.status(404).send('Lead não encontrado');
+  updateLead(lead.id, {
+    status: lead.telefone ? 'pronto' : 'novo',
+    followups_sent: 0,
+    next_followup_at: null,
+    pending_reply_at: null,
+    bot_active: 1,
+    opt_out: 0,
+    invalid_reason: null,
+    enriched_at: lead.telefone ? lead.enriched_at : null,
+  });
+  logActivity('robo', `${lead.nome_fantasia || lead.empresa}: contato recomeçado do zero`, lead.id);
+  flash(req, 'Contato recomeçado: ele volta para "Pronto p/ contato" e recebe a 1ª mensagem de novo na fila automática.');
   res.redirect(`/leads/${lead.id}`);
 });
 
@@ -332,6 +383,68 @@ app.get('/agenda', async (req, res) => {
     .all(nowStr(new Date(Date.now() - 3 * 3600000)));
   const slots = (await getFreeSlots(10)).map(formatSlot);
   page(req, res, { title: 'Agenda', active: '/agenda', body: pages.agendaPage({ meetings, slots, settings: getAllSettings() }) });
+});
+
+app.get('/disponibilidade', async (req, res) => {
+  const all = await getAllFreeSlots(14);
+  const byDay = [];
+  for (const d of all) {
+    const key = d.toDateString();
+    let g = byDay.find((x) => x.key === key);
+    if (!g) byDay.push((g = { key, date: d, slots: [] }));
+    g.slots.push(d);
+  }
+  const bloqueios = db.prepare('SELECT * FROM bloqueios WHERE fim >= ? ORDER BY inicio').all(nowStr());
+  page(req, res, {
+    title: 'Minha disponibilidade',
+    active: '/agenda',
+    body: pages.availabilityPage({ week: getWeekHoursText(), byDay, bloqueios, s: getAllSettings() }),
+  });
+});
+
+app.post('/disponibilidade', (req, res) => {
+  const week = {};
+  const erros = [];
+  for (let d = 0; d < 7; d++) {
+    const on = arr(req.body[`atende_${d}`]).includes('true');
+    const txt = String(req.body[`horas_${d}`] || '').trim();
+    if (on && txt && !parseRanges(txt).length) erros.push(`${pages.DIAS_LONGOS[d]}: "${txt}"`);
+    week[d] = on ? parseRanges(txt).map((r) => `${hhmm(r.start)}-${hhmm(r.end)}`).join(',') : '';
+  }
+  setSetting('horarios_semana', week);
+  setSetting('reuniao_dias', Object.keys(week).filter((d) => week[d]).map(Number));
+  for (const k of ['reuniao_duracao_min', 'reuniao_antecedencia_horas', 'reuniao_janela_dias', 'lembrete_minutos_antes', 'reuniao_link', 'agenda_ics_url']) {
+    if (req.body[k] !== undefined) setSetting(k, coerceSetting(k, req.body[k]));
+  }
+  if (erros.length) flash(req, `Salvo, mas não entendi estes horários: ${erros.join('; ')}. Use o formato 09:00-12:00, 14:00-18:00.`, 'err');
+  else flash(req, 'Disponibilidade salva. A IA já vai oferecer só estes horários.');
+  res.redirect('/disponibilidade');
+});
+
+app.post('/disponibilidade/bloquear', (req, res) => {
+  const data = String(req.body.data || '').trim();
+  const ate = String(req.body.data_fim || '').trim() || data;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || !/^\d{4}-\d{2}-\d{2}$/.test(ate)) {
+    flash(req, 'Informe a data.', 'err');
+    return res.redirect(back(req, '/disponibilidade'));
+  }
+  const de = /^\d{2}:\d{2}$/.test(req.body.de || '') ? req.body.de : '00:00';
+  const fim = /^\d{2}:\d{2}$/.test(req.body.ate || '') ? req.body.ate : '23:59';
+  const inicio = `${data} ${de}:00`;
+  const final = `${ate} ${fim}:00`;
+  if (final <= inicio) {
+    flash(req, 'O fim precisa ser depois do início.', 'err');
+    return res.redirect(back(req, '/disponibilidade'));
+  }
+  db.prepare('INSERT INTO bloqueios (inicio, fim, motivo, created_at) VALUES (?, ?, ?, ?)').run(inicio, final, String(req.body.motivo || '').slice(0, 120), nowStr());
+  flash(req, 'Horário bloqueado. A IA não vai oferecer este período.');
+  res.redirect(back(req, '/disponibilidade'));
+});
+
+app.post('/disponibilidade/bloqueios/:id/remover', (req, res) => {
+  db.prepare('DELETE FROM bloqueios WHERE id = ?').run(req.params.id);
+  flash(req, 'Bloqueio removido.');
+  res.redirect(back(req, '/disponibilidade'));
 });
 
 app.post('/reunioes/:id/status', (req, res) => {
@@ -432,10 +545,18 @@ app.post('/whatsapp/logout', async (req, res) => {
 });
 
 // ------------------------------------------------------------------ config
-app.get('/config', (req, res) => page(req, res, { title: 'Configurações', active: '/config', body: pages.configPage({ s: getAllSettings(), aiOn: aiAvailable() }) }));
+app.get('/config', (req, res) => page(req, res, { title: 'Configurações', active: '/config', body: pages.configPage({ s: getAllSettings(), aiOn: aiAvailable(), models: AI_MODELS, model: currentModel(), usage: aiUsageStats() }) }));
+
+// estas ficam na página "Minha disponibilidade"
+const AGENDA_KEYS = new Set(['horarios_semana', 'reuniao_dias', 'reuniao_horarios', 'reuniao_duracao_min', 'reuniao_antecedencia_horas', 'reuniao_janela_dias', 'lembrete_minutos_antes', 'reuniao_link', 'agenda_ics_url', 'ultima_importacao_auto']);
 
 function saveConfig(body) {
   for (const key of Object.keys(DEFAULTS)) {
+    if (AGENDA_KEYS.has(key)) continue;
+    if (key === 'ia_modelo') {
+      if (AI_MODELS[body.ia_modelo]) setSetting(key, body.ia_modelo);
+      continue;
+    }
     let raw = body[key];
     const def = DEFAULTS[key];
     if (typeof def === 'boolean') raw = arr(raw).includes('true');

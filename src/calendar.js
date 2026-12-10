@@ -36,26 +36,68 @@ async function getExternalBusy(from, to) {
   }
 }
 
-function parseRanges(str) {
+function parseTime(t) {
+  const m = /^(\d{1,2})(?:\s*[:h]\s*(\d{2}))?\s*h?$/i.exec(String(t).trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2] || 0);
+  if (h > 24 || min > 59) return null;
+  return h * 60 + min;
+}
+
+/** Aceita "09:00-12:00, 14:00-18:00", "9h às 12h", "9-12; 14-18"... */
+export function parseRanges(str) {
   return String(str || '')
-    .split(',')
+    .split(/[,;\n]|\be\b/)
     .map((r) => r.trim())
     .filter(Boolean)
     .map((r) => {
-      const [a, b] = r.split('-').map((t) => t.trim());
-      const [ah, am] = a.split(':').map(Number);
-      const [bh, bm] = b.split(':').map(Number);
-      return { start: ah * 60 + (am || 0), end: bh * 60 + (bm || 0) };
-    });
+      const [a, b] = r.split(/\s*(?:-|–|às|as|ate|até|a)\s*/i).filter(Boolean);
+      const start = parseTime(a ?? '');
+      const end = parseTime(b ?? '');
+      return start != null && end != null && end > start ? { start, end } : null;
+    })
+    .filter(Boolean);
 }
 
-/** Lista horários livres (objetos Date de início). */
-export async function getFreeSlots(max = 8) {
+/** Horários de atendimento por dia da semana: { 0: [{start,end}], 1: [...], ... } (minutos do dia). */
+export function getWeekHours() {
+  const w = getSetting('horarios_semana');
+  const out = {};
+  if (w && typeof w === 'object' && Object.keys(w).length) {
+    for (let d = 0; d < 7; d++) out[d] = parseRanges(w[d] ?? w[String(d)] ?? '');
+  } else {
+    const days = getSetting('reuniao_dias') || [];
+    const ranges = parseRanges(getSetting('reuniao_horarios'));
+    for (let d = 0; d < 7; d++) out[d] = days.includes(d) ? ranges : [];
+  }
+  return out;
+}
+
+/** Texto "09:00-12:00,14:00-18:00" de cada dia da semana. */
+export function getWeekHoursText() {
+  const wh = getWeekHours();
+  const p = (n) => String(n).padStart(2, '0');
+  const t = (m) => `${p(Math.floor(m / 60))}:${p(m % 60)}`;
+  const out = {};
+  for (let d = 0; d < 7; d++) out[d] = wh[d].map((r) => `${t(r.start)}-${t(r.end)}`).join(', ');
+  return out;
+}
+
+/** Períodos bloqueados manualmente na página "Minha disponibilidade". */
+function getBlocks() {
+  return db
+    .prepare('SELECT inicio, fim FROM bloqueios WHERE fim >= ?')
+    .all(nowStr())
+    .map((b) => ({ start: parseLocal(b.inicio), end: parseLocal(b.fim) }));
+}
+
+/** Todos os horários livres (objetos Date de início) nos próximos dias. */
+export async function getAllFreeSlots(horizonDays) {
   const dur = Number(getSetting('reuniao_duracao_min')) || 30;
-  const days = getSetting('reuniao_dias');
-  const ranges = parseRanges(getSetting('reuniao_horarios'));
+  const week = getWeekHours();
   const notice = (Number(getSetting('reuniao_antecedencia_horas')) || 0) * 3600000;
-  const horizon = Number(getSetting('reuniao_janela_dias')) || 7;
+  const horizon = horizonDays ?? (Number(getSetting('reuniao_janela_dias')) || 7);
 
   const now = new Date();
   const earliest = new Date(now.getTime() + notice);
@@ -65,13 +107,12 @@ export async function getFreeSlots(max = 8) {
     .prepare("SELECT start_at, end_at FROM meetings WHERE status = 'agendada' AND end_at >= ?")
     .all(nowStr())
     .map((m) => ({ start: parseLocal(m.start_at), end: parseLocal(m.end_at) }));
-  const busy = [...booked, ...(await getExternalBusy(now, until))];
+  const busy = [...booked, ...getBlocks(), ...(await getExternalBusy(now, until))];
 
   const slots = [];
   for (let d = 0; d <= horizon; d++) {
     const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
-    if (!days.includes(day.getDay())) continue;
-    for (const r of ranges) {
+    for (const r of week[day.getDay()] || []) {
       for (let m = r.start; m + dur <= r.end; m += dur) {
         const s = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(m / 60), m % 60);
         const e = new Date(s.getTime() + dur * 60000);
@@ -81,6 +122,12 @@ export async function getFreeSlots(max = 8) {
       }
     }
   }
+  return slots;
+}
+
+/** Horários livres para a IA oferecer (espalhados, no máximo 3 por dia). */
+export async function getFreeSlots(max = 8) {
+  const slots = await getAllFreeSlots();
 
   // espalha as opções: no máximo 3 por dia, alternando manhã/tarde
   const byDay = new Map();
@@ -109,7 +156,11 @@ export async function isSlotFree(start) {
     .all()
     .map((m) => ({ start: parseLocal(m.start_at), end: parseLocal(m.end_at) }));
   const ext = await getExternalBusy(new Date(), new Date(Date.now() + 60 * 86400000));
-  return ![...booked, ...ext].some((b) => b.start < end && b.end > start);
+  if ([...booked, ...getBlocks(), ...ext].some((b) => b.start < end && b.end > start)) return false;
+  // precisa estar dentro do horário de atendimento daquele dia
+  const mins = start.getHours() * 60 + start.getMinutes();
+  const dur2 = (end - start) / 60000;
+  return (getWeekHours()[start.getDay()] || []).some((r) => mins >= r.start && mins + dur2 <= r.end);
 }
 
 export function slotId(d) {
