@@ -1,0 +1,3 @@
+empresa;telefone;contato;cidade;uf;cnpj;acessos;obs
+Exemplo Fibra;(44) 99999-0000;Maria Souza;Maringá;PR;;1500;indicação do João
+Outro Provedor;;;;;00000000000191;;só CNPJ: telefone é buscado automaticamente

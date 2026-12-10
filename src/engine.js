@@ -1,0 +1,448 @@
+/**
+ * Motor de automação: enriquecimento, envios, follow-ups, respostas da IA,
+ * agendamentos e lembretes.
+ */
+import { db, nowStr, parseLocal, getLead, updateLead, addMessage, getMessages, logActivity } from './db.js';
+import { getSetting } from './settings.js';
+import { render, pickVariant, firstName, titleCase } from './templates.js';
+import { whatsappCandidates, normalizeBR, onlyDigits, jidToDigits } from './phone.js';
+import * as wa from './whatsapp.js';
+import { lookupCnpj } from './sources/cnpj.js';
+import { decideReply, leadLabel } from './ai.js';
+import { getFreeSlots, slotId, formatSlot, bookMeeting, isSlotFree, googleCalendarLink } from './calendar.js';
+
+const MIN = 60000;
+const DAY = 86400000;
+const rand = (a, b) => a + Math.random() * (b - a);
+
+export const engineState = {
+  nextSendAt: new Date(Date.now() + rand(1, 3) * MIN),
+  enrichPausedUntil: 0,
+  lastTickError: null,
+};
+
+// ---------------------------------------------------------------- utilidades
+
+function hm(str) {
+  const [h, m] = String(str || '0:0').split(':').map(Number);
+  return h * 60 + (m || 0);
+}
+
+function inWindow(d, days, start, end) {
+  if (days && !days.includes(d.getDay())) return false;
+  const mins = d.getHours() * 60 + d.getMinutes();
+  return mins >= hm(start) && mins < hm(end);
+}
+
+export function inSendWindow(d = new Date()) {
+  return inWindow(d, getSetting('dias_envio'), getSetting('hora_inicio'), getSetting('hora_fim'));
+}
+
+function inReplyWindow(d = new Date()) {
+  return inWindow(d, null, getSetting('resposta_hora_inicio'), getSetting('resposta_hora_fim'));
+}
+
+function nextReplyWindowStart(d = new Date()) {
+  const start = hm(getSetting('resposta_hora_inicio'));
+  const t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(start / 60), start % 60);
+  if (t <= d) t.setDate(t.getDate() + 1);
+  return new Date(t.getTime() + rand(1, 20) * MIN);
+}
+
+export function sentTodayCount() {
+  const today = nowStr().slice(0, 10);
+  return db.prepare("SELECT COUNT(*) AS n FROM messages WHERE kind = 'first' AND created_at >= ?").get(today + ' 00:00:00').n;
+}
+
+let ownerJid = null;
+export async function notifyOwner(text) {
+  logActivity('aviso', text.replace(/\n/g, ' '));
+  const num = getSetting('numero_dono');
+  if (!num || !wa.isReady() || wa.MODE === 'simulado') return;
+  try {
+    if (!ownerJid || !ownerJid.startsWith(onlyDigits(num).slice(0, 4))) {
+      ownerJid = await wa.checkNumber(whatsappCandidates(num));
+    }
+    if (ownerJid) await wa.sendText(ownerJid, text, { typing: false });
+  } catch (err) {
+    console.error('Falha ao avisar o dono:', err.message);
+  }
+}
+
+/** Garante que o lead tem JID de WhatsApp validado. */
+async function ensureJid(lead) {
+  if (lead.whatsapp_jid) return lead.whatsapp_jid;
+  const phones = [lead.telefone, ...String(lead.telefones_extra || '').split(',')].map(normalizeBR).filter(Boolean);
+  for (const p of [...new Set(phones)]) {
+    const jid = await wa.checkNumber(whatsappCandidates(p));
+    if (jid) {
+      updateLead(lead.id, { whatsapp_jid: jid, telefone: p });
+      return jid;
+    }
+  }
+  updateLead(lead.id, { status: 'invalido', invalid_reason: 'Número sem WhatsApp' });
+  logActivity('invalido', `${leadLabel(lead)}: nenhum telefone com WhatsApp`, lead.id);
+  return null;
+}
+
+async function sendToLead(lead, text, kind) {
+  const jid = await ensureJid(lead);
+  if (!jid) return false;
+  const id = await wa.sendText(jid, text);
+  addMessage(lead.id, 'out', kind, text, id);
+  updateLead(lead.id, { last_outbound_at: nowStr() });
+  return true;
+}
+
+// ------------------------------------------------------- primeira mensagem
+
+function nextReadyLead(skipIds) {
+  const ufs = getSetting('ufs_prioridade') || [];
+  const ufOrder = ufs.length ? `CASE WHEN uf IN (${ufs.map(() => '?').join(',')}) THEN 0 ELSE 1 END,` : '';
+  const skip = skipIds.length ? `AND id NOT IN (${skipIds.join(',')})` : '';
+  return db
+    .prepare(
+      `SELECT * FROM leads WHERE status = 'pronto' AND opt_out = 0 AND telefone IS NOT NULL ${skip}
+       ORDER BY ${ufOrder} (contato_nome IS NULL), COALESCE(acessos, 0) DESC, id LIMIT 1`,
+    )
+    .get(...ufs);
+}
+
+export async function sendFirstMessage(lead) {
+  const text = render(pickVariant(getSetting('msg_inicial')), lead);
+  const ok = await sendToLead(lead, text, 'first');
+  if (!ok) return false;
+  const f1 = Number(getSetting('followup1_dias')) || 2;
+  updateLead(lead.id, {
+    status: 'contatado',
+    followups_sent: 0,
+    next_followup_at: nowStr(new Date(Date.now() + f1 * DAY)),
+  });
+  logActivity('envio', `1ª mensagem enviada para ${leadLabel(lead)}`, lead.id);
+  return true;
+}
+
+async function sendFollowup(lead) {
+  const n = lead.followups_sent + 1;
+  const tpl = n === 1 ? getSetting('msg_followup1') : getSetting('msg_followup2');
+  const text = render(pickVariant(tpl), lead);
+  const ok = await sendToLead(lead, text, 'followup');
+  if (!ok) return false;
+  const f1 = Number(getSetting('followup1_dias')) || 2;
+  const f2 = Number(getSetting('followup2_dias')) || 5;
+  updateLead(lead.id, {
+    followups_sent: n,
+    // após o 2º follow-up, espera 3 dias e marca como "sem resposta"
+    next_followup_at: nowStr(new Date(Date.now() + (n === 1 ? Math.max(1, f2 - f1) : 3) * DAY)),
+  });
+  logActivity('envio', `Follow-up ${n} enviado para ${leadLabel(lead)}`, lead.id);
+  return true;
+}
+
+async function prospectTick() {
+  if (!getSetting('prospeccao_ativa') || !wa.isReady()) return;
+  const now = new Date();
+  if (!inSendWindow(now) || now < engineState.nextSendAt) return;
+
+  const scheduleNext = () => {
+    engineState.nextSendAt = new Date(
+      Date.now() + rand(Number(getSetting('intervalo_min_minutos')) || 20, Number(getSetting('intervalo_max_minutos')) || 50) * MIN,
+    );
+  };
+
+  // 1) follow-ups vencidos
+  const due = db
+    .prepare(
+      `SELECT * FROM leads WHERE status = 'contatado' AND opt_out = 0 AND bot_active = 1
+       AND next_followup_at IS NOT NULL AND next_followup_at <= ? ORDER BY next_followup_at LIMIT 1`,
+    )
+    .get(nowStr());
+  if (due) {
+    if (due.followups_sent >= 2) {
+      updateLead(due.id, { status: 'perdido', next_followup_at: null, invalid_reason: 'Sem resposta' });
+      logActivity('perdido', `${leadLabel(due)} sem resposta após 2 follow-ups`, due.id);
+      return; // não conta como envio
+    }
+    await sendFollowup(due);
+    scheduleNext();
+    return;
+  }
+
+  // 2) nova primeira mensagem, respeitando o limite diário
+  if (sentTodayCount() >= (Number(getSetting('limite_diario')) || 0)) return;
+  const tried = [];
+  for (let i = 0; i < 4; i++) {
+    const lead = nextReadyLead(tried);
+    if (!lead) return;
+    tried.push(lead.id);
+    if (await sendFirstMessage(lead)) {
+      scheduleNext();
+      return;
+    }
+  }
+}
+
+// ------------------------------------------------------------ enriquecimento
+
+async function enrichTick() {
+  if (Date.now() < engineState.enrichPausedUntil) return;
+  const lead = db
+    .prepare("SELECT * FROM leads WHERE status = 'novo' AND cnpj IS NOT NULL AND enriched_at IS NULL ORDER BY COALESCE(acessos,0) DESC, id LIMIT 1")
+    .get();
+  if (!lead) return;
+  let info;
+  try {
+    info = await lookupCnpj(lead.cnpj);
+  } catch (err) {
+    engineState.enrichPausedUntil = Date.now() + 2 * MIN;
+    console.error('Enriquecimento:', err.message);
+    return;
+  }
+  const upd = { enriched_at: nowStr() };
+  if (!info) {
+    Object.assign(upd, { status: 'invalido', invalid_reason: 'CNPJ não encontrado' });
+  } else {
+    if (info.nome_fantasia) upd.nome_fantasia = titleCase(info.nome_fantasia);
+    if (!lead.contato_nome && info.contato_nome) upd.contato_nome = info.contato_nome;
+    if (!lead.email && info.email) upd.email = info.email;
+    if (!lead.cidade && info.cidade) upd.cidade = info.cidade;
+    if (!lead.uf && info.uf) upd.uf = info.uf;
+    const phones = [...new Set([normalizeBR(lead.telefone), ...info.telefones].filter(Boolean))];
+    if (info.situacao && !/ativa/i.test(info.situacao)) {
+      Object.assign(upd, { status: 'invalido', invalid_reason: `CNPJ ${info.situacao}` });
+    } else if (!phones.length) {
+      Object.assign(upd, { status: 'invalido', invalid_reason: 'Sem telefone no cadastro do CNPJ' });
+    } else {
+      Object.assign(upd, { status: 'pronto', telefone: phones[0], telefones_extra: phones.slice(1).join(',') || null });
+    }
+  }
+  updateLead(lead.id, upd);
+}
+
+// ------------------------------------------------------ mensagens recebidas
+
+function findLeadByJids({ pn, lid }) {
+  if (pn) {
+    const l = db.prepare('SELECT * FROM leads WHERE whatsapp_jid = ?').get(pn);
+    if (l) return l;
+  }
+  if (lid) {
+    const l = db.prepare('SELECT * FROM leads WHERE lid_jid = ?').get(lid);
+    if (l) return l;
+  }
+  if (pn) {
+    const digits = jidToDigits(pn); // 55 + DDD + número
+    const ddd = digits.slice(2, 4);
+    const last8 = digits.slice(-8);
+    const l = db
+      .prepare("SELECT * FROM leads WHERE telefone LIKE ? AND substr(telefone, 1, 2) = ? AND status NOT IN ('novo') ORDER BY updated_at DESC LIMIT 1")
+      .get(`%${last8}`, ddd);
+    if (l) return l;
+  }
+  return null;
+}
+
+async function onInbound({ pn, lid, text }) {
+  const lead = findLeadByJids({ pn, lid });
+  if (!lead) return; // não é um lead: ignora
+  const upd = { last_inbound_at: nowStr(), next_followup_at: null };
+  if (lid && !lead.lid_jid) upd.lid_jid = lid;
+  if (pn && !lead.whatsapp_jid) upd.whatsapp_jid = pn;
+  if (['pronto', 'contatado', 'perdido'].includes(lead.status) && !lead.opt_out) upd.status = 'respondeu';
+  addMessage(lead.id, 'in', 'inbound', text);
+
+  const autoReply = getSetting('ia_ativa') && lead.bot_active && !lead.opt_out;
+  if (autoReply) {
+    const wait = Number(getSetting('resposta_espera_segundos')) || 45;
+    upd.pending_reply_at = nowStr(new Date(Date.now() + (wait + rand(0, 30)) * 1000));
+  }
+  updateLead(lead.id, upd);
+  logActivity('resposta', `${leadLabel(lead)}: "${text.slice(0, 120)}"`, lead.id);
+  if (!autoReply) await notifyOwner(`📩 ${leadLabel(lead)} respondeu:\n"${text.slice(0, 500)}"`);
+}
+
+function onOwnMessage({ pn, lid, text }) {
+  const lead = findLeadByJids({ pn, lid });
+  if (!lead) return;
+  addMessage(lead.id, 'out', 'manual', text);
+  const upd = { last_outbound_at: nowStr(), bot_active: 0, pending_reply_at: null };
+  if (lead.status === 'pronto') upd.status = 'contatado';
+  updateLead(lead.id, upd);
+  logActivity('manual', `Você respondeu ${leadLabel(lead)} pelo celular (robô pausado para este lead)`, lead.id);
+}
+
+function parseSlotId(id) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(String(id || '').trim());
+  if (!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+}
+
+export async function processReply(lead) {
+  const history = getMessages(lead.id).slice(-40);
+  if (!history.length || history.at(-1).direction !== 'in') return;
+  const free = await getFreeSlots(8);
+  const slots = free.map((d) => ({ id: slotId(d), label: formatSlot(d), date: d }));
+  const existing = db.prepare("SELECT * FROM meetings WHERE lead_id = ? AND status = 'agendada' ORDER BY id DESC LIMIT 1").get(lead.id);
+
+  const decision = await decideReply({
+    lead,
+    history,
+    slots,
+    meeting: existing ? formatSlot(parseLocal(existing.start_at)) : null,
+  });
+
+  const fresh = getLead(lead.id);
+  const upd = {};
+  if (decision.contact_name && decision.contact_name.length > 1 && !/^\d+$/.test(decision.contact_name)) {
+    if (!fresh.contato_nome || firstName(fresh.contato_nome) !== firstName(decision.contact_name)) {
+      upd.contato_nome = titleCase(decision.contact_name);
+    }
+  }
+
+  let reply = (decision.reply || '').trim();
+  let booked = null;
+
+  if (decision.slot_id) {
+    const start = parseSlotId(decision.slot_id);
+    const offered = slots.some((s) => s.id === decision.slot_id);
+    if (start && start > new Date() && (offered || (await isSlotFree(start)))) {
+      if (existing) db.prepare("UPDATE meetings SET status = 'cancelada' WHERE id = ?").run(existing.id);
+      booked = bookMeeting(lead.id, start);
+      upd.status = 'agendado';
+      const link = getSetting('reuniao_link');
+      if (link && !reply.includes(link)) reply += `${reply ? '\n\n' : ''}Link da reunião: ${link}`;
+    } else {
+      decision.handoff = true;
+      decision.summary = `Lead pediu horário indisponível (${decision.slot_id}). ${decision.summary || ''}`;
+    }
+  }
+
+  if (decision.intent === 'pediu_para_parar') Object.assign(upd, { opt_out: 1, status: 'perdido', invalid_reason: 'Pediu para parar', next_followup_at: null });
+  else if (decision.intent === 'sem_interesse' && !booked) Object.assign(upd, { status: 'perdido', invalid_reason: 'Sem interesse no momento', next_followup_at: null });
+  if (decision.handoff) upd.bot_active = 0;
+  if (decision.summary) upd.notes = [fresh.notes, `[${nowStr().slice(0, 16)}] ${decision.summary}`].filter(Boolean).join('\n');
+  updateLead(lead.id, upd);
+
+  if (reply) {
+    await sendToLead(getLead(lead.id), reply, 'ai');
+  }
+  logActivity('ia', `${leadLabel(lead)} → ${decision.intent}${decision.handoff ? ' (precisa de você)' : ''}: ${decision.summary || ''}`, lead.id);
+
+  if (booked) {
+    const m = db.prepare('SELECT * FROM meetings WHERE id = ?').get(booked.id);
+    const l = getLead(lead.id);
+    await notifyOwner(
+      `📅 Reunião agendada!\n${leadLabel(l)} - ${l.cidade || ''}/${l.uf || ''}\n${formatSlot(booked.start)}\nWhatsApp: ${l.telefone}\n\nAdicionar ao Google Agenda:\n${googleCalendarLink(m, l)}`,
+    );
+  } else if (decision.handoff) {
+    const last = history.at(-1).body;
+    await notifyOwner(`🙋 ${leadLabel(lead)} precisa de você.\nÚltima mensagem: "${last.slice(0, 400)}"\n${decision.summary || ''}`);
+  }
+}
+
+async function replyTick() {
+  const due = db
+    .prepare('SELECT * FROM leads WHERE pending_reply_at IS NOT NULL AND pending_reply_at <= ? ORDER BY pending_reply_at LIMIT 3')
+    .all(nowStr());
+  for (const lead of due) {
+    if (!lead.bot_active || lead.opt_out || !getSetting('ia_ativa')) {
+      updateLead(lead.id, { pending_reply_at: null });
+      continue;
+    }
+    if (!wa.isReady()) return;
+    if (!inReplyWindow()) {
+      updateLead(lead.id, { pending_reply_at: nowStr(nextReplyWindowStart()) });
+      continue;
+    }
+    updateLead(lead.id, { pending_reply_at: null });
+    try {
+      await processReply(lead);
+    } catch (err) {
+      console.error('Erro ao responder lead', lead.id, err);
+      logActivity('erro', `Falha ao responder ${leadLabel(lead)}: ${err.message}`, lead.id);
+    }
+  }
+}
+
+// ----------------------------------------------------------------- lembretes
+
+async function reminderTick() {
+  if (!wa.isReady()) return;
+  const mins = Number(getSetting('lembrete_minutos_antes')) || 0;
+  if (!mins) return;
+  const limit = nowStr(new Date(Date.now() + mins * MIN));
+  const rows = db
+    .prepare("SELECT * FROM meetings WHERE status = 'agendada' AND reminder_sent = 0 AND start_at <= ? AND start_at > ?")
+    .all(limit, nowStr());
+  for (const m of rows) {
+    db.prepare('UPDATE meetings SET reminder_sent = 1 WHERE id = ?').run(m.id);
+    const lead = getLead(m.lead_id);
+    if (!lead || lead.opt_out) continue;
+    const start = parseLocal(m.start_at);
+    const hora = `${start.getHours()}h${start.getMinutes() ? String(start.getMinutes()).padStart(2, '0') : ''}`;
+    const link = getSetting('reuniao_link') || '(vou te enviar o link por aqui)';
+    const text = render(getSetting('msg_lembrete'), lead, { hora, link });
+    try {
+      await sendToLead(lead, text, 'reminder');
+      logActivity('lembrete', `Lembrete enviado para ${leadLabel(lead)}`, lead.id);
+    } catch (err) {
+      console.error('Lembrete:', err.message);
+    }
+  }
+}
+
+// ------------------------------------------------------------- ações manuais
+
+export async function sendManual(leadId, text) {
+  const lead = getLead(leadId);
+  if (!lead) throw new Error('Lead não encontrado');
+  if (!wa.isReady()) throw new Error('WhatsApp não conectado');
+  const ok = await sendToLead(lead, text, 'manual');
+  if (!ok) throw new Error('Este número não tem WhatsApp');
+  if (lead.status === 'pronto') updateLead(lead.id, { status: 'contatado' });
+}
+
+export async function sendFirstNow(leadId) {
+  const lead = getLead(leadId);
+  if (!lead) throw new Error('Lead não encontrado');
+  if (!wa.isReady()) throw new Error('WhatsApp não conectado');
+  if (!lead.telefone) throw new Error('Lead sem telefone');
+  const ok = await sendFirstMessage(lead);
+  if (!ok) throw new Error('Este número não tem WhatsApp');
+}
+
+export function simulateLeadMessage(leadId, text) {
+  const lead = getLead(leadId);
+  if (!lead) throw new Error('Lead não encontrado');
+  const pn = lead.whatsapp_jid || (lead.telefone ? `${whatsappCandidates(lead.telefone)[0]}@s.whatsapp.net` : null);
+  if (!lead.whatsapp_jid && pn) updateLead(lead.id, { whatsapp_jid: pn });
+  return onInbound({ pn, lid: null, text });
+}
+
+// --------------------------------------------------------------------- loop
+
+let running = false;
+async function safe(fn, name) {
+  try {
+    await fn();
+  } catch (err) {
+    engineState.lastTickError = `${name}: ${err.message}`;
+    console.error(`[${name}]`, err);
+  }
+}
+
+export function startEngine() {
+  wa.setInboundHandler((m) => safe(() => onInbound(m), 'inbound'));
+  wa.setOwnMessageHandler((m) => safe(() => onOwnMessage(m), 'own'));
+
+  setInterval(async () => {
+    if (running) return;
+    running = true;
+    await safe(replyTick, 'respostas');
+    await safe(prospectTick, 'prospeccao');
+    await safe(reminderTick, 'lembretes');
+    running = false;
+  }, 15000);
+
+  setInterval(() => safe(enrichTick, 'enriquecimento'), 8000);
+}

@@ -1,0 +1,13 @@
+services:
+  prospectador:
+    build: .
+    container_name: prospectador
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      - PORT=3000
+      - DATA_DIR=/app/data
+    volumes:
+      - ./data:/app/data
