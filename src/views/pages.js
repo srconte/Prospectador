@@ -426,6 +426,7 @@ export function configPage({ s, aiOn, models = {}, model = '', usage = null }) {
     <h2>Mensagens</h2>
     <p class="muted small">Variáveis: {saudacao} (Bom dia/Boa tarde), {saudacao_min}, {nome}, {nome_virgula} (", João" ou vazio), {nome_ou_oi}, {empresa}, {cidade}, {cidade_ou_regiao}, {meu_nome}, {minha_empresa}. Variações aleatórias: [[Oi|Olá]]. Para várias versões da 1ª mensagem, separe com uma linha contendo <code>---</code>.</p>
     ${ta('msg_inicial', 'Primeira mensagem (sorteia uma versão)', '', 9)}
+    ${ta('msg_indicacao', 'Mensagem para contato indicado', 'Quando alguém da empresa passa o número do dono/gerente. Variável extra: {quem_indicou} (ex.: "o Gabriel").', 4)}
     ${ta('msg_followup1', 'Follow-up 1', '', 4)}
     ${ta('msg_followup2', 'Follow-up 2', '', 4)}
     ${ta('msg_lembrete', 'Lembrete de reunião', 'Variáveis extras: {hora}, {link}', 3)}

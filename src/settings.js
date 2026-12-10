@@ -59,6 +59,8 @@ export const DEFAULTS = {
     '[[Oi|Olá]]{nome_virgula}, {saudacao_min}! Sou o {meu_nome}, da {minha_empresa}. Trabalho com o desenvolvimento comercial de provedores em {cidade_ou_regiao}. Você é quem cuida da parte de vendas da {empresa}?',
     '{saudacao}{nome_virgula}! Aqui é o {meu_nome} da {minha_empresa} 👋 Vi que a {empresa} atende {cidade_ou_regiao}. Posso te fazer uma pergunta rápida sobre a equipe de vendas de vocês?',
   ].join('\n---\n'),
+  msg_indicacao:
+    '{saudacao}{nome_virgula}! Tudo bem? Aqui é o {meu_nome}, da {minha_empresa}. Falei agora há pouco com {quem_indicou} da {empresa}, que me passou seu contato como responsável pelo comercial. Posso te fazer uma pergunta rápida sobre a equipe de vendas de vocês?',
   msg_followup1:
     '{nome_ou_oi}, passando só pra sua mensagem não se perder 🙂 Eu trabalho com provedores pequenos, de 1 a 5 vendedores: organizo o processo comercial e treino pessoalmente a equipe de vendas, acompanhando o dono por 30 dias. Faz sentido a gente conversar 20 minutinhos para eu entender como está o comercial de vocês hoje?',
   msg_followup2:

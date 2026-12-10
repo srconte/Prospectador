@@ -113,6 +113,14 @@ export async function connect() {
   });
 }
 
+/** Cartão de contato compartilhado: "[contato] Tony - 5562998449467" */
+function vcardText(c) {
+  const v = c?.vcard || '';
+  const waid = /waid=(\d+)/.exec(v)?.[1];
+  const tel = waid || /TEL[^:]*:([+\d\s()-]+)/.exec(v)?.[1]?.trim() || '';
+  return `[contato] ${c?.displayName || ''}${tel ? ` - ${tel}` : ''}`.trim();
+}
+
 function extractText(message) {
   if (!message) return null;
   const m = message.ephemeralMessage?.message || message.viewOnceMessage?.message || message;
@@ -123,7 +131,8 @@ function extractText(message) {
   if (m.audioMessage) return '[áudio]';
   if (m.documentMessage) return `[documento] ${m.documentMessage.fileName || ''}`.trim();
   if (m.stickerMessage) return '[figurinha]';
-  if (m.contactMessage) return `[contato] ${m.contactMessage.displayName || ''}`.trim();
+  if (m.contactMessage) return vcardText(m.contactMessage);
+  if (m.contactsArrayMessage) return (m.contactsArrayMessage.contacts || []).map(vcardText).join('\n');
   if (m.locationMessage) return '[localização]';
   if (m.buttonsResponseMessage) return m.buttonsResponseMessage.selectedDisplayText || '';
   if (m.listResponseMessage) return m.listResponseMessage.title || '';

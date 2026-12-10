@@ -61,13 +61,14 @@ export const INTENTS = [
   'pediu_para_parar', // pediu para não receber mais mensagens
   'pediu_humano', // assunto que a IA não deve tratar (preço fechado, contrato, reclamação...)
   'resposta_automatica', // robô/URA/mensagem de ausência do provedor: não responder
+  'indicou_contato', // passou o telefone do dono/responsável
   'outro',
 ];
 
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['intent', 'reply', 'slot_id', 'contact_name', 'handoff', 'summary'],
+  required: ['intent', 'reply', 'slot_id', 'contact_name', 'handoff', 'summary', 'referral_phone', 'referral_name', 'referrer_name'],
   properties: {
     intent: { type: 'string', enum: INTENTS },
     reply: { type: 'string', description: 'Mensagem de WhatsApp a enviar ao lead. Vazio se não deve responder.' },
@@ -75,6 +76,9 @@ const SCHEMA = {
     contact_name: { type: 'string', description: 'Primeiro nome do interlocutor se ele se apresentou, ou vazio.' },
     handoff: { type: 'boolean', description: 'true se o dono precisa assumir a conversa.' },
     summary: { type: 'string', description: 'Resumo curto (1 frase) da situação para o CRM.' },
+    referral_phone: { type: 'string', description: 'Telefone (com DDD) do dono/responsável que a pessoa indicou na conversa, ou vazio.' },
+    referral_name: { type: 'string', description: 'Nome da pessoa indicada (dono/gerente), ou vazio.' },
+    referrer_name: { type: 'string', description: 'Primeiro nome de quem passou a indicação (ex.: o atendente), ou vazio.' },
   },
 };
 
@@ -92,6 +96,7 @@ COMO CONDUZIR:
 - Se a pessoa escolher um horário da lista, preencha slot_id com o ID exato e confirme o agendamento na resposta.
 - Se ela sugerir um horário que não está na lista, ofereça os horários livres mais próximos; só preencha slot_id se o horário estiver na lista.
 - Se não for o responsável, pergunte com educação quem é o responsável e o melhor contato.
+- Se a pessoa passar o telefone (ou cartão de contato) do dono/gerente/responsável: intent indicou_contato, preencha referral_phone, referral_name e referrer_name, e responda só agradecendo de forma curta (ex.: "Obrigado, Gabriel! Vou falar com o Tony. Bom trabalho!"). O sistema manda a mensagem para o contato indicado sozinho. Se ela só disse que VAI mandar o contato, agradeça e aguarde (reply curto ou vazio).
 - Se disser que não tem interesse agora: agradeça, deixe a porta aberta e encerre (intent sem_interesse).
 - Se pedir para não receber mensagens: peça desculpas pelo incômodo, confirme que não vai mais mandar (intent pediu_para_parar).
 - Nunca invente preços, números, cases ou promessas. Preço: depende do tamanho do provedor e é apresentado no diagnóstico.
@@ -117,6 +122,7 @@ DADOS DO LEAD:
 - Cidade: ${lead.cidade || '?'}/${lead.uf || '?'}
 - Clientes de banda larga (Anatel): ${lead.acessos ?? 'desconhecido'}
 - Nome do sócio/contato no cadastro: ${lead.contato_nome || 'desconhecido'} (pode não ser quem está respondendo)
+${lead.indicado_por ? `- Contato INDICADO: ${lead.indicado_por} (da própria empresa) passou este número como o responsável pelo comercial.` : ''}
 ${meeting ? `- JÁ EXISTE REUNIÃO AGENDADA: ${meeting}. Se o lead quiser remarcar, ofereça novos horários e preencha slot_id com o novo horário escolhido.` : ''}
 
 HORÁRIOS LIVRES (ID => texto):
@@ -181,9 +187,12 @@ function ruleBased({ history }) {
       contact_name: '',
       handoff: false,
       summary: 'Pediu para não receber mensagens.',
+      referral_phone: '',
+      referral_name: '',
+      referrer_name: '',
     };
   }
-  return { intent: 'outro', reply: '', slot_id: '', contact_name: '', handoff: true, summary: 'Lead respondeu. Assuma a conversa.' };
+  return { intent: 'outro', reply: '', slot_id: '', contact_name: '', handoff: true, summary: 'Lead respondeu. Assuma a conversa.', referral_phone: '', referral_name: '', referrer_name: '' };
 }
 
 export function leadLabel(lead) {

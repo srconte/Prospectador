@@ -2,10 +2,10 @@
  * Motor de automação: enriquecimento, envios, follow-ups, respostas da IA,
  * agendamentos e lembretes.
  */
-import { db, nowStr, parseLocal, getLead, updateLead, addMessage, getMessages, logActivity } from './db.js';
+import { db, nowStr, parseLocal, getLead, updateLead, insertLead, addMessage, getMessages, logActivity } from './db.js';
 import { getSetting } from './settings.js';
 import { render, pickVariant, firstName, titleCase } from './templates.js';
-import { whatsappCandidates, normalizeBR, onlyDigits, jidToDigits } from './phone.js';
+import { whatsappCandidates, normalizeBR, onlyDigits, jidToDigits, formatBR } from './phone.js';
 import * as wa from './whatsapp.js';
 import { lookupCnpj } from './sources/cnpj.js';
 import { runAnatelJob, job as anatelJob, summaryInfo } from './sources/anatel.js';
@@ -106,13 +106,15 @@ function nextReadyLead(skipIds) {
   return db
     .prepare(
       `SELECT * FROM leads WHERE status = 'pronto' AND opt_out = 0 AND bot_active = 1 AND telefone IS NOT NULL ${skip}
-       ORDER BY ${ufOrder} (contato_nome IS NULL), COALESCE(acessos, 0) DESC, id LIMIT 1`,
+       ORDER BY (indicado_por IS NULL), ${ufOrder} (contato_nome IS NULL), COALESCE(acessos, 0) DESC, id LIMIT 1`,
     )
     .get(...ufs);
 }
 
 export async function sendFirstMessage(lead) {
-  const text = render(pickVariant(getSetting('msg_inicial')), lead);
+  const text = lead.indicado_por
+    ? render(pickVariant(getSetting('msg_indicacao')), lead, { quem_indicou: lead.indicado_por })
+    : render(pickVariant(getSetting('msg_inicial')), lead);
   const ok = await sendToLead(lead, text, 'first');
   if (!ok) return false;
   const f1 = Number(getSetting('followup1_dias')) || 2;
@@ -121,8 +123,53 @@ export async function sendFirstMessage(lead) {
     followups_sent: 0,
     next_followup_at: nowStr(new Date(Date.now() + f1 * DAY)),
   });
-  logActivity('envio', `1ª mensagem enviada para ${leadLabel(lead)}`, lead.id);
+  logActivity('envio', `1ª mensagem enviada para ${leadLabel(lead)}${lead.indicado_por ? ' (indicação)' : ''}`, lead.id);
   return true;
+}
+
+/**
+ * Alguém da empresa (ex.: atendente) passou o contato do dono/gerente:
+ * cria um lead novo para ele e já manda a 1ª mensagem citando quem indicou.
+ */
+async function handleReferral(lead, { phone, name, referrer }) {
+  const br = normalizeBR(phone);
+  if (!br) return { ok: false, why: `telefone inválido (${phone})` };
+  const own = [lead.telefone, getSetting('numero_dono'), wa.state.me].map((x) => normalizeBR(String(x || '').split(/[:@]/)[0]));
+  if (own.includes(br)) return { ok: false, why: 'é o mesmo número' };
+  const last8 = br.slice(-8);
+  const exists = db.prepare("SELECT * FROM leads WHERE REPLACE(REPLACE(REPLACE(telefone,' ',''),'-',''),'+','') LIKE ?").get(`%${last8}`);
+  if (exists) return { ok: false, why: `já existe como lead #${exists.id}`, id: exists.id };
+
+  const quem = referrer ? `o ${firstName(referrer)}` : 'o pessoal do atendimento';
+  const id = insertLead({
+    empresa: lead.empresa,
+    nome_fantasia: lead.nome_fantasia,
+    contato_nome: name ? titleCase(name) : null,
+    telefone: br,
+    cidade: lead.cidade,
+    uf: lead.uf,
+    acessos: lead.acessos,
+    porte: lead.porte,
+    email: lead.email,
+    origem: 'indicacao',
+    status: 'pronto',
+    indicado_por: quem,
+    indicado_lead_id: lead.id,
+    enriched_at: nowStr(),
+    notes: `[${nowStr().slice(0, 16)}] Indicado por ${referrer || 'atendimento'} na conversa com o lead #${lead.id}.`,
+  });
+  const novo = getLead(id);
+  let sent = false;
+  if (wa.isReady() && getSetting('prospeccao_ativa') && inSendWindow()) {
+    try {
+      sent = await sendFirstMessage(novo);
+      if (!sent) updateLead(id, { status: 'invalido', invalid_reason: 'Número indicado sem WhatsApp' });
+    } catch (err) {
+      console.error('Falha ao enviar para indicado', err);
+    }
+  }
+  logActivity('indicacao', `${leadLabel(lead)} indicou ${name || br}${sent ? ': 1ª mensagem enviada' : ': na fila (sai no próximo horário de envio)'}`, id);
+  return { ok: true, id, sent };
 }
 
 async function sendFollowup(lead) {
@@ -411,6 +458,15 @@ export async function processReply(lead) {
 
   if (decision.intent === 'pediu_para_parar') Object.assign(upd, { opt_out: 1, status: 'perdido', invalid_reason: 'Pediu para parar', next_followup_at: null });
   else if (decision.intent === 'sem_interesse' && !booked) Object.assign(upd, { status: 'perdido', invalid_reason: 'Sem interesse no momento', next_followup_at: null });
+  let referral = null;
+  if (decision.referral_phone && normalizeBR(decision.referral_phone)) {
+    referral = await handleReferral(fresh, { phone: decision.referral_phone, name: decision.referral_name, referrer: decision.referrer_name });
+    if (referral.ok) {
+      // a conversa com o atendimento termina aqui; o foco passa a ser o contato indicado
+      Object.assign(upd, { status: 'invalido', invalid_reason: `Atendimento: indicou ${decision.referral_name || 'o responsável'} (lead #${referral.id})`, next_followup_at: null, bot_active: 0 });
+      decision.handoff = false;
+    }
+  }
   if (decision.handoff) upd.bot_active = 0;
   if (decision.summary) upd.notes = [fresh.notes, `[${nowStr().slice(0, 16)}] ${decision.summary}`].filter(Boolean).join('\n');
   updateLead(lead.id, upd);
@@ -419,6 +475,15 @@ export async function processReply(lead) {
     await sendToLead(getLead(lead.id), reply, 'ai');
   }
   logActivity('ia', `${leadLabel(lead)} → ${decision.intent}${decision.handoff ? ' (precisa de você)' : ''}: ${decision.summary || ''}`, lead.id);
+
+  if (referral?.ok) {
+    const n = getLead(referral.id);
+    await notifyOwner(
+      `📇 ${leadLabel(lead)}: ${decision.referrer_name || 'o atendimento'} passou o contato de ${decision.referral_name || 'um responsável'} (${formatBR(n.telefone)}).\n${referral.sent ? 'Já mandei a 1ª mensagem para ele.' : 'Ele entrou na fila e recebe a 1ª mensagem no próximo horário de envio.'}`,
+    );
+  } else if (referral && !referral.ok) {
+    logActivity('indicacao', `${leadLabel(lead)}: contato indicado não foi criado (${referral.why})`, lead.id);
+  }
 
   if (booked) {
     const m = db.prepare('SELECT * FROM meetings WHERE id = ?').get(booked.id);
