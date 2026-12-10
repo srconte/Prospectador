@@ -310,6 +310,20 @@ export function configPage({ s, aiOn }) {
     <label>Estados com prioridade<small>Leads destes estados são contatados primeiro.</small>${ufChecks('ufs_prioridade', s.ufs_prioridade)}</label>
   </div>
   <div class="card">
+    <h2>Importação automática de provedores</h2>
+    ${cb('importacao_automatica', 'Buscar provedores novos sozinho (base da Anatel)')}
+    <p class="muted small">Todo dia o sistema confere a fila. Se houver menos leads novos/prontos que o mínimo, importa um novo lote com os filtros abaixo. A base da Anatel é atualizada sozinha uma vez por mês.</p>
+    <label>Estados onde prospectar<small>Nenhum marcado = Brasil todo</small>${ufChecks('import_ufs', s.import_ufs)}</label>
+    <div class="grid g2">
+      ${t('import_min_clientes', 'Mínimo de clientes do provedor', '', 'number')}
+      ${t('import_max_clientes', 'Máximo de clientes do provedor', 'Pequenos (1 a 5 vendedores): até ~8 mil', 'number')}
+      ${t('import_estoque_minimo', 'Importar quando a fila ficar abaixo de', '', 'number')}
+      ${t('import_lote', 'Quantos importar por vez', '', 'number')}
+    </div>
+    ${s.ultima_importacao_auto ? `<p class="muted small">Última importação automática: ${esc(s.ultima_importacao_auto)}</p>` : ''}
+    <button class="btn" formaction="/importar/auto" formmethod="post">Salvar e importar agora</button>
+  </div>
+  <div class="card">
     <h2>Mensagens</h2>
     <p class="muted small">Variáveis: {saudacao} (Bom dia/Boa tarde), {saudacao_min}, {nome}, {nome_virgula} (", João" ou vazio), {nome_ou_oi}, {empresa}, {cidade}, {cidade_ou_regiao}, {meu_nome}, {minha_empresa}. Variações aleatórias: [[Oi|Olá]]. Para várias versões da 1ª mensagem, separe com uma linha contendo <code>---</code>.</p>
     ${ta('msg_inicial', 'Primeira mensagem (sorteia uma versão)', '', 9)}

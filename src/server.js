@@ -13,7 +13,7 @@ import { db, DATA_DIR, nowStr, getLead, insertLead, updateLead, getMessages, log
 import { DEFAULTS, getAllSettings, getSetting, setSetting, coerceSetting } from './settings.js';
 import * as wa from './whatsapp.js';
 import { aiAvailable } from './ai.js';
-import { startEngine, engineState, sentTodayCount, inSendWindow, sendManual, sendFirstNow, simulateLeadMessage } from './engine.js';
+import { startEngine, autoImportTick, engineState, sentTodayCount, inSendWindow, sendManual, sendFirstNow, simulateLeadMessage } from './engine.js';
 import { runAnatelJob, job as anatelJob, summaryInfo, ANATEL_URL } from './sources/anatel.js';
 import { importCsv } from './sources/csvImport.js';
 import { getFreeSlots, formatSlot, bookMeeting, googleCalendarLink, meetingIcs } from './calendar.js';
@@ -434,9 +434,9 @@ app.post('/whatsapp/logout', async (req, res) => {
 // ------------------------------------------------------------------ config
 app.get('/config', (req, res) => page(req, res, { title: 'Configurações', active: '/config', body: pages.configPage({ s: getAllSettings(), aiOn: aiAvailable() }) }));
 
-app.post('/config', (req, res) => {
+function saveConfig(body) {
   for (const key of Object.keys(DEFAULTS)) {
-    let raw = req.body[key];
+    let raw = body[key];
     const def = DEFAULTS[key];
     if (typeof def === 'boolean') raw = arr(raw).includes('true');
     else if (Array.isArray(def)) raw = arr(raw);
@@ -445,6 +445,21 @@ app.post('/config', (req, res) => {
     if (key === 'numero_dono' && val) val = onlyDigits(val);
     setSetting(key, val);
   }
+}
+
+app.post('/importar/auto', (req, res) => {
+  saveConfig(req.body);
+  if (anatelJob.running) {
+    flash(req, 'Configurações salvas. Já existe uma importação em andamento.', 'warn');
+    return res.redirect('/importar');
+  }
+  autoImportTick({ force: true }).catch((err) => console.error(err));
+  flash(req, 'Configurações salvas. Importação iniciada: acompanhe o andamento abaixo (a primeira vez baixa a base da Anatel e pode levar de 5 a 15 min).', 'warn');
+  res.redirect('/importar');
+});
+
+app.post('/config', (req, res) => {
+  saveConfig(req.body);
   flash(req, 'Configurações salvas.');
   res.redirect('/config');
 });

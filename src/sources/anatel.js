@@ -295,13 +295,15 @@ export async function runAnatelJob(opts) {
     }
     if (!opts.limite) {
       setMsg(`${job.message} Agora escolha os filtros e clique em "Importar provedores".`);
-      return;
+      return { ok: true, n: 0 };
     }
     const n = importFromSummary(opts);
     setMsg(`Concluído: ${n} novos provedores importados. Eles serão enriquecidos (telefone/sócio) automaticamente.`);
+    return { ok: true, n };
   } catch (err) {
     setMsg(`Erro: ${err.message}`);
     logActivity('erro', `Importação Anatel: ${err.message}`);
+    return { ok: false, n: 0, error: err.message };
   } finally {
     job.running = false;
     if (opts.filePath && opts.filePath.includes('upload-')) fs.rmSync(opts.filePath, { force: true });

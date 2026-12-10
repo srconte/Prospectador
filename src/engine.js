@@ -8,6 +8,8 @@ import { render, pickVariant, firstName, titleCase } from './templates.js';
 import { whatsappCandidates, normalizeBR, onlyDigits, jidToDigits } from './phone.js';
 import * as wa from './whatsapp.js';
 import { lookupCnpj } from './sources/cnpj.js';
+import { runAnatelJob, job as anatelJob, summaryInfo } from './sources/anatel.js';
+import { setSetting } from './settings.js';
 import { decideReply, leadLabel } from './ai.js';
 import { getFreeSlots, slotId, formatSlot, bookMeeting, isSlotFree, googleCalendarLink } from './calendar.js';
 
@@ -217,6 +219,44 @@ async function enrichTick() {
     }
   }
   updateLead(lead.id, upd);
+}
+
+// ------------------------------------------------- importação automática
+
+/**
+ * Mantém a fila de prospecção abastecida: se houver poucos leads novos/prontos,
+ * importa um lote da base da Anatel (no máximo 1 vez por dia).
+ * A base é baixada de novo quando tem mais de 35 dias.
+ */
+export async function autoImportTick({ force = false } = {}) {
+  if (!getSetting('importacao_automatica') && !force) return null;
+  if (anatelJob.running) return null;
+  const stock = db.prepare("SELECT COUNT(*) n FROM leads WHERE status IN ('novo','pronto')").get().n;
+  const minimo = Number(getSetting('import_estoque_minimo')) || 0;
+  if (!force && stock >= minimo) return null;
+  const last = getSetting('ultima_importacao_auto');
+  if (!force && last && Date.now() - parseLocal(last).getTime() < 20 * 3600000) return null;
+
+  setSetting('ultima_importacao_auto', nowStr());
+  const info = summaryInfo();
+  const stale = !info || Date.now() - new Date(info.generatedAt).getTime() > 35 * DAY;
+  logActivity('importacao', `Importação automática iniciada (fila com ${stock} leads)${stale ? ': baixando a base atualizada da Anatel' : ''}`);
+  const res = await runAnatelJob({
+    ufs: getSetting('import_ufs') || [],
+    minAcessos: Number(getSetting('import_min_clientes')) || 0,
+    maxAcessos: Number(getSetting('import_max_clientes')) || 0,
+    limite: Number(getSetting('import_lote')) || 40,
+    rebuild: stale,
+    forceDownload: stale && Boolean(info),
+  });
+  if (!res.ok) {
+    await notifyOwner(`⚠️ A importação automática de provedores falhou: ${res.error}`);
+  } else if (res.n === 0) {
+    await notifyOwner('ℹ️ Não há mais provedores novos com os filtros atuais. Em Configurações → Importação automática, inclua mais estados ou aumente a faixa de clientes.');
+  } else {
+    logActivity('importacao', `Importação automática: ${res.n} provedores novos na fila`);
+  }
+  return res;
 }
 
 // ------------------------------------------------------ mensagens recebidas
@@ -445,4 +485,8 @@ export function startEngine() {
   }, 15000);
 
   setInterval(() => safe(enrichTick, 'enriquecimento'), 8000);
+
+  // importação automática: confere 10 min após iniciar (tempo de ajustar os filtros) e depois a cada hora
+  setTimeout(() => safe(autoImportTick, 'importacao'), 10 * 60000);
+  setInterval(() => safe(autoImportTick, 'importacao'), 3600000);
 }

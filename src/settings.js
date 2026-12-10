@@ -23,6 +23,15 @@ export const DEFAULTS = {
   followup2_dias: 5,
   ufs_prioridade: [], // vazio = qualquer UF
 
+  // --- Importação automática da Anatel ---
+  importacao_automatica: true,
+  import_ufs: [], // estados de onde buscar provedores (vazio = Brasil todo)
+  import_min_clientes: 300,
+  import_max_clientes: 8000,
+  import_estoque_minimo: 40, // se a fila (novos + prontos) ficar abaixo disso, importa mais
+  import_lote: 40,
+  ultima_importacao_auto: '', // controle interno
+
   // --- Respostas automáticas (IA) ---
   ia_ativa: true,
   resposta_hora_inicio: '07:30',
