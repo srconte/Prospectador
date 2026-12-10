@@ -191,8 +191,8 @@ export function importPage({ summary, job, anatelUrl, settings }) {
     <label>Estados (UF)<small>Nenhum marcado = Brasil todo</small>${ufChecks('ufs', settings.ufs_prioridade)}</label>
     <label>Cidade (opcional)<input type="text" name="cidade" placeholder="Ex.: Maringá"></label>
     <div class="grid g2">
-      <label>Mínimo de clientes<input type="number" name="min" value="300"></label>
-      <label>Máximo de clientes<small>0 = sem limite</small><input type="number" name="max" value="30000"></label>
+      <label>Mínimo de clientes<input type="number" name="min" value="500"></label>
+      <label>Máximo de clientes<small>0 = sem limite</small><input type="number" name="max" value="15000"></label>
     </div>
     <label>Quantidade máxima a importar agora<input type="number" name="limite" value="100"></label>
     <div class="checks" style="margin-bottom:12px">
