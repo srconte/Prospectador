@@ -22,6 +22,7 @@ export const INTENTS = [
   'sem_interesse', // não quer agora
   'pediu_para_parar', // pediu para não receber mais mensagens
   'pediu_humano', // assunto que a IA não deve tratar (preço fechado, contrato, reclamação...)
+  'resposta_automatica', // robô/URA/mensagem de ausência do provedor: não responder
   'outro',
 ];
 
@@ -58,6 +59,7 @@ COMO CONDUZIR:
 - Nunca invente preços, números, cases ou promessas. Preço: depende do tamanho do provedor e é apresentado no diagnóstico.
 - Se o lead mandou áudio, imagem ou documento, diga com naturalidade que no momento não consegue ouvir/abrir e peça um resumo por texto.
 - Se for reclamação, assunto jurídico, negociação de contrato ou algo que você não sabe responder com segurança: handoff=true e responda algo curto como "Vou verificar e já te retorno".
+- Muitos provedores têm robô de atendimento no WhatsApp. Se as últimas mensagens do LEAD forem automáticas (menu "digite 1/2/3", protocolo, horário de atendimento, "aguarde um atendente", mensagem de ausência), NÃO converse com o robô: use intent resposta_automatica e reply vazio. Mensagens marcadas como (automática) na conversa já foram identificadas como robô.
 - Se a última mensagem do lead não exige resposta (ex.: "ok", "obrigado", "👍" depois de já confirmado), deixe reply vazio.
 - Nunca diga que é uma IA ou robô. Se perguntarem diretamente, diga que é o assistente do ${getSetting('meu_nome')} e que ele participa da reunião.
 
@@ -66,7 +68,7 @@ Responda somente no formato JSON pedido.`;
 
 function buildUser({ lead, history, slots, meeting }) {
   const fmtHist = history
-    .map((m) => `[${m.created_at.slice(5, 16)}] ${m.direction === 'in' ? 'LEAD' : 'VOCÊ'}: ${m.body}`)
+    .map((m) => `[${m.created_at.slice(5, 16)}] ${m.direction === 'in' ? (m.kind === 'bot' ? 'LEAD (automática)' : 'LEAD') : 'VOCÊ'}: ${m.body}`)
     .join('\n');
   const slotLines = slots.length ? slots.map((s) => `- ${s.id} => ${s.label}`).join('\n') : '(nenhum horário livre no momento: diga que vai verificar a agenda e já retorna, handoff=true)';
   const now = new Date();

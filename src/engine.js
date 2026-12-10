@@ -11,6 +11,7 @@ import { lookupCnpj } from './sources/cnpj.js';
 import { runAnatelJob, job as anatelJob, summaryInfo } from './sources/anatel.js';
 import { setSetting } from './settings.js';
 import { decideReply, leadLabel } from './ai.js';
+import { detectBot } from './botDetect.js';
 import { getFreeSlots, slotId, formatSlot, bookMeeting, isSlotFree, googleCalendarLink } from './calendar.js';
 
 const MIN = 60000;
@@ -285,6 +286,22 @@ function findLeadByJids({ pn, lid }) {
 async function onInbound({ pn, lid, text }) {
   const lead = findLeadByJids({ pn, lid });
   if (!lead) return; // não é um lead: ignora
+
+  // Robô / mensagem automática do provedor: registra e ignora (não gasta IA,
+  // não conta como resposta e mantém os follow-ups para tentar chegar a uma pessoa)
+  const lastOut = lead.last_outbound_at ? parseLocal(lead.last_outbound_at) : null;
+  const secs = lastOut ? (Date.now() - lastOut.getTime()) / 1000 : null;
+  const bot = detectBot(text, { secondsSinceOurMessage: secs });
+  if (bot.bot) {
+    addMessage(lead.id, 'in', 'bot', text);
+    const updBot = { last_inbound_at: nowStr() };
+    if (lid && !lead.lid_jid) updBot.lid_jid = lid;
+    if (pn && !lead.whatsapp_jid) updBot.whatsapp_jid = pn;
+    updateLead(lead.id, updBot);
+    logActivity('bot', `${leadLabel(lead)}: resposta automática ignorada (${bot.reason})`, lead.id);
+    return;
+  }
+
   const upd = { last_inbound_at: nowStr(), next_followup_at: null };
   if (lid && !lead.lid_jid) upd.lid_jid = lid;
   if (pn && !lead.whatsapp_jid) upd.whatsapp_jid = pn;
@@ -320,6 +337,19 @@ function parseSlotId(id) {
 export async function processReply(lead) {
   const history = getMessages(lead.id).slice(-40);
   if (!history.length || history.at(-1).direction !== 'in') return;
+
+  // Limite de segurança: no máximo N respostas da IA por lead em 24h
+  const MAX_IA_24H = 6;
+  const aiCount = db
+    .prepare("SELECT COUNT(*) n FROM messages WHERE lead_id = ? AND kind = 'ai' AND created_at >= ?")
+    .get(lead.id, nowStr(new Date(Date.now() - DAY))).n;
+  if (aiCount >= MAX_IA_24H) {
+    updateLead(lead.id, { bot_active: 0 });
+    logActivity('ia', `${leadLabel(lead)}: limite de ${MAX_IA_24H} respostas da IA em 24h atingido; robô pausado`, lead.id);
+    await notifyOwner(`🙋 ${leadLabel(lead)}: a IA já respondeu ${MAX_IA_24H} vezes hoje e foi pausada para este lead (pode ser outro robô). Confira a conversa no painel.`);
+    return;
+  }
+
   const free = await getFreeSlots(8);
   const slots = free.map((d) => ({ id: slotId(d), label: formatSlot(d), date: d }));
   const existing = db.prepare("SELECT * FROM meetings WHERE lead_id = ? AND status = 'agendada' ORDER BY id DESC LIMIT 1").get(lead.id);
@@ -332,6 +362,20 @@ export async function processReply(lead) {
   });
 
   const fresh = getLead(lead.id);
+  if (decision.intent === 'resposta_automatica') {
+    // a IA identificou um robô: não responde e volta a esperar uma pessoa
+    const lastIn = [...history].reverse().find((m) => m.direction === 'in');
+    if (lastIn) db.prepare("UPDATE messages SET kind = 'bot' WHERE id = ?").run(lastIn.id);
+    const humanReplies = db.prepare("SELECT COUNT(*) n FROM messages WHERE lead_id = ? AND direction = 'in' AND kind != 'bot'").get(lead.id).n;
+    if (fresh.status === 'respondeu' && humanReplies === 0) {
+      updateLead(lead.id, {
+        status: 'contatado',
+        next_followup_at: fresh.followups_sent < 2 ? nowStr(new Date(Date.now() + DAY)) : nowStr(new Date(Date.now() + 3 * DAY)),
+      });
+    }
+    logActivity('bot', `${leadLabel(lead)}: IA identificou resposta automática e não respondeu`, lead.id);
+    return;
+  }
   const upd = {};
   if (decision.contact_name && decision.contact_name.length > 1 && !/^\d+$/.test(decision.contact_name)) {
     if (!fresh.contato_nome || firstName(fresh.contato_nome) !== firstName(decision.contact_name)) {
