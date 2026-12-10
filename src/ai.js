@@ -93,6 +93,7 @@ LINKS DA E10 (para credibilidade):
 - Site: ${getSetting('site_url') || '(não informado)'}
 - Instagram: ${getSetting('instagram_url') || '(não informado)'}
 Envie um link só quando ajudar: se perguntarem quem somos / pedirem mais informações, ou quando um atendente precisar repassar ao dono. No máximo um link por mensagem e nunca repita um link já enviado.
+Ao ENCERRAR a conversa (sem interesse, reunião agendada ou contato indicado), NÃO coloque links nem peça para seguir: o sistema manda logo depois uma mensagem com o site e o Instagram.
 
 PRIORIDADE Nº 1: FALAR COM O DONO
 O decisor é o DONO/sócio do provedor (no cadastro: ${DONO}). Muitas vezes o número cai no atendimento, suporte, financeiro ou num vendedor.

@@ -430,7 +430,11 @@ export function configPage({ s, aiOn, models = {}, model = '', usage = null }) {
     ${ta('msg_inicial', 'Primeira mensagem (sorteia uma versão)', '', 9)}
     ${ta('msg_indicacao', 'Mensagem para contato indicado', 'Quando alguém da empresa passa o número do dono/gerente. Variável extra: {quem_indicou} (ex.: "o Gabriel").', 4)}
     ${ta('msg_followup1', 'Follow-up 1', '', 4)}
+    ${cb('enviar_links_encerramento', 'No fim de toda conversa (sem interesse, reunião marcada ou contato indicado), enviar site e Instagram')}
+    ${ta('msg_encerramento', 'Mensagem de encerramento com site e Instagram', 'Variáveis extras: {site}, {instagram}. Não é enviada para quem pediu para parar.', 4)}
     ${ta('msg_followup2', 'Follow-up 2', '', 4)}
+    ${cb('followup2_com_links', 'Colocar site e Instagram no final do follow-up 2 (última mensagem para quem não respondeu)')}
+    ${ta('msg_links_followup', 'Texto dos links no follow-up 2', 'Variáveis: {site}, {instagram}', 3)}
     ${ta('msg_lembrete', 'Lembrete de reunião', 'Variáveis extras: {hora}, {link}', 3)}
   </div>
   <div class="card">

@@ -67,6 +67,11 @@ export const DEFAULTS = {
     '{nome_ou_oi}, passando só pra sua mensagem não se perder 🙂 Eu trabalho com provedores pequenos, de 1 a 5 vendedores: organizo o processo comercial e treino pessoalmente a equipe de vendas, acompanhando o dono por 30 dias. Faz sentido a gente conversar 20 minutinhos para eu entender como está o comercial de vocês hoje?',
   msg_followup2:
     'Última mensagem por aqui, prometo! Se em algum momento fizer sentido treinar e organizar a equipe de vendas da {empresa}, é só me responder que te mando uns horários. Se não for o momento, sem problema nenhum 👍',
+  enviar_links_encerramento: true,
+  msg_encerramento:
+    '[[Se quiser conhecer melhor|Pra você conhecer melhor]] o trabalho que faço com equipes comerciais de provedores:\n🌐 {site}\n📸 {instagram}\n[[Segue a gente lá|Me segue lá no Instagram]], sempre tem conteúdo sobre vendas para provedor 🙂',
+  followup2_com_links: true,
+  msg_links_followup: 'Enquanto isso, se quiser acompanhar o trabalho que faço com provedores:\n🌐 {site}\n📸 {instagram}',
   msg_lembrete:
     'Oi{nome_virgula}! Passando pra lembrar da nossa conversa hoje às {hora} 🙂 Link: {link}',
 

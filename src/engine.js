@@ -127,6 +127,37 @@ export async function sendFirstMessage(lead) {
   return true;
 }
 
+function alreadySentLinks(leadId) {
+  const site = getSetting('site_url');
+  const insta = getSetting('instagram_url');
+  return db
+    .prepare("SELECT body FROM messages WHERE lead_id = ? AND direction = 'out'")
+    .all(leadId)
+    .some((m) => m.kind === 'links' || (site && m.body.includes(site)) || (insta && m.body.includes(insta)));
+}
+
+/** Renderiza um texto com {site}/{instagram}, tirando linhas que ficariam vazias. */
+function renderLinks(tpl, lead) {
+  const text = render(pickVariant(tpl), lead, { site: getSetting('site_url') || '', instagram: getSetting('instagram_url') || '' });
+  return text
+    .split('\n')
+    .filter((l, i, arr) => l.replace(/[\p{Extended_Pictographic}\s]/gu, '') || (l.trim() === '' && i > 0 && i < arr.length - 1))
+    .join('\n');
+}
+
+/** Mensagem de encerramento com site e Instagram (uma vez por lead). */
+async function sendClosingLinks(lead, lastReply = '') {
+  if (!getSetting('enviar_links_encerramento') || lead.opt_out) return;
+  const site = getSetting('site_url');
+  const insta = getSetting('instagram_url');
+  if (!site && !insta) return;
+  if ((site && lastReply.includes(site)) || (insta && lastReply.includes(insta))) return;
+  if (alreadySentLinks(lead.id)) return;
+  const text = renderLinks(getSetting('msg_encerramento'), lead);
+  await new Promise((r) => setTimeout(r, 4000 + Math.random() * 4000));
+  await sendToLead(lead, text, 'links');
+}
+
 /**
  * Alguém da empresa (ex.: atendente) passou o contato do dono/gerente:
  * cria um lead novo para ele e já manda a 1ª mensagem citando quem indicou.
@@ -172,10 +203,13 @@ async function handleReferral(lead, { phone, name, referrer }) {
   return { ok: true, id, sent };
 }
 
-async function sendFollowup(lead) {
+export async function sendFollowup(lead) {
   const n = lead.followups_sent + 1;
   const tpl = n === 1 ? getSetting('msg_followup1') : getSetting('msg_followup2');
-  const text = render(pickVariant(tpl), lead);
+  let text = render(pickVariant(tpl), lead);
+  if (n === 2 && getSetting('followup2_com_links') && !alreadySentLinks(lead.id) && (getSetting('site_url') || getSetting('instagram_url'))) {
+    text += `\n\n${renderLinks(getSetting('msg_links_followup'), lead)}`;
+  }
   const ok = await sendToLead(lead, text, 'followup');
   if (!ok) return false;
   const f1 = Number(getSetting('followup1_dias')) || 2;
@@ -476,6 +510,9 @@ export async function processReply(lead) {
   if (reply) {
     await sendToLead(getLead(lead.id), reply, 'ai');
   }
+  // fim de conversa (sem interesse, agendou ou indicou outro contato): manda site e Instagram
+  const ending = booked || referral?.ok || decision.intent === 'sem_interesse';
+  if (ending && decision.intent !== 'pediu_para_parar') await sendClosingLinks(getLead(lead.id), reply);
   logActivity('ia', `${leadLabel(lead)} → ${decision.intent}${decision.handoff ? ' (precisa de você)' : ''}: ${decision.summary || ''}`, lead.id);
 
   if (referral?.ok) {
