@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS activity (
 `);
 
 // colunas adicionadas depois da primeira versão
-for (const [col, type] of [['indicado_por', 'TEXT'], ['indicado_lead_id', 'INTEGER'], ['ia_instrucao', 'TEXT']]) {
+for (const [col, type] of [['indicado_por', 'TEXT'], ['indicado_lead_id', 'INTEGER'], ['ia_instrucao', 'TEXT'], ['tipo_numero', 'TEXT'], ['indicado_empresa', 'TEXT']]) {
   const cols = db.prepare('PRAGMA table_info(leads)').all().map((c) => c.name);
   if (!cols.includes(col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${type}`);
 }
@@ -130,7 +130,7 @@ const LEAD_COLUMNS = new Set([
   'empresa', 'nome_fantasia', 'cnpj', 'contato_nome', 'telefone', 'telefones_extra', 'whatsapp_jid', 'lid_jid',
   'email', 'cidade', 'uf', 'acessos', 'porte', 'origem', 'status', 'followups_sent', 'last_outbound_at',
   'last_inbound_at', 'next_followup_at', 'pending_reply_at', 'bot_active', 'opt_out', 'enriched_at',
-  'invalid_reason', 'notes', 'indicado_por', 'indicado_lead_id', 'ia_instrucao',
+  'invalid_reason', 'notes', 'indicado_por', 'indicado_lead_id', 'ia_instrucao', 'tipo_numero', 'indicado_empresa',
 ]);
 
 export function updateLead(id, fields) {

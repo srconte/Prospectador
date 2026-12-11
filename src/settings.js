@@ -29,7 +29,7 @@ export const DEFAULTS = {
   importacao_automatica: true,
   import_ufs: [], // estados de onde buscar provedores (vazio = Brasil todo)
   import_min_clientes: 300,
-  import_max_clientes: 8000,
+  import_max_clientes: 3000, // pequenos: maior chance do telefone do CNPJ ser do dono
   import_estoque_minimo: 40, // se a fila (novos + prontos) ficar abaixo disso, importa mais
   import_lote: 40,
   ultima_importacao_auto: '', // controle interno
@@ -62,6 +62,14 @@ export const DEFAULTS = {
     '[[Oi|Olá]]{nome_virgula}, {saudacao_min}! Sou o {meu_nome}, da {minha_empresa}. Trabalho com o desenvolvimento comercial de provedores em {cidade_ou_regiao}. Você é quem cuida da parte de vendas da {empresa}?',
     '{saudacao}{nome_virgula}! Aqui é o {meu_nome} da {minha_empresa} 👋 Vi que a {empresa} atende {cidade_ou_regiao}. Posso te fazer uma pergunta rápida sobre a equipe de vendas de vocês?',
   ].join('\n---\n'),
+  // quando o número do CNPJ é de empresa (atendimento): pede o dono pelo nome
+  msg_atendimento: [
+    '{saudacao}! Tudo bem? Aqui é o {meu_nome}, da {minha_empresa}. Preciso falar com o {dono} sobre um assunto comercial. Você consegue me passar o WhatsApp dele ou pedir pra ele me chamar aqui?',
+    '{saudacao}! Sou o {meu_nome}, da {minha_empresa}. Consegue me ajudar? Estou tentando falar com o {dono}, é sobre a equipe comercial de vocês. Pode me passar o contato dele?',
+  ].join('\n---\n'),
+  navegar_menus: true, // responde menus de robô escolhendo "comercial"/"atendente" (sem gastar IA)
+  msg_indicacao_outro:
+    '{saudacao}{nome_virgula}! Tudo bem? Aqui é o {meu_nome}, da {minha_empresa}. Quem me passou seu contato foi {quem_indicou}, da {empresa_quem_indicou}. Eu treino equipes comerciais de provedores pequenos e ele achou que podia fazer sentido pra vocês. Posso te fazer uma pergunta rápida?',
   msg_indicacao:
     '{saudacao}{nome_virgula}! Tudo bem? Aqui é o {meu_nome}, da {minha_empresa}. Falei agora há pouco com {quem_indicou} da {empresa}, que me passou seu contato como responsável pelo comercial. Posso te fazer uma pergunta rápida sobre a equipe de vendas de vocês?',
   msg_followup1:
@@ -140,6 +148,7 @@ const OLD_DEFAULT_HASHES = {
     '2cbfc5cad64ef440a4b3f12cf19e043a75ebfed3f7daf4764e98372cf48c86c8',
     'b10a73d226227187bee780039ff7a1e992cad252a5d0e1e5a63d9fea2f893a7a',
   ],
+  import_max_clientes: 'ad5f9478d603fe97eae2bbff07f76fe7f18610343b5f3bc8e00945ee51b30d2c', // 8000 → novo padrão 3000
   contexto_oferta: [
     'badc216f3dc152f0a50198cda1e1b861dbe02d69c8ab4f83dd616311d3adba7b',
     '4e3fe749c04d7d8a3b576a07bba835f4255f371bbdd79288224e3b2c976c8e71',

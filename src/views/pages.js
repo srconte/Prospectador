@@ -201,7 +201,7 @@ ${lead.opt_out ? '<div class="flash err">Este lead pediu para não receber mensa
       <label>Status<select name="status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${lead.status === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
       <label>Anotações<textarea name="notes">${esc(lead.notes || '')}</textarea></label>
       <p class="muted small">Origem: ${esc(lead.origem || '')} · Clientes (Anatel): ${lead.acessos ?? '-'} · Porte: ${esc(lead.porte || '-')} · Outros telefones: ${esc(lead.telefones_extra || '-')}<br>
-      WhatsApp: ${esc(lead.whatsapp_jid || 'não verificado')} · Follow-ups enviados: ${lead.followups_sent} · Próximo follow-up: ${fmtDate(lead.next_followup_at) || '-'}
+      WhatsApp: ${esc(lead.whatsapp_jid || 'não verificado')}${lead.tipo_numero ? ` (${lead.tipo_numero === 'empresa' ? 'número de EMPRESA' : lead.tipo_numero === 'pessoal' ? 'número PESSOAL' : '?'})` : ''}${lead.indicado_por ? ` · Indicado por ${esc(lead.indicado_por)}${lead.indicado_empresa ? ` da ${esc(lead.indicado_empresa)}` : ''}` : ''} · Follow-ups enviados: ${lead.followups_sent} · Próximo follow-up: ${fmtDate(lead.next_followup_at) || '-'}
       ${lead.invalid_reason ? `<br>Motivo: ${esc(lead.invalid_reason)}` : ''}</p>
       <button class="btn primary">Salvar</button>
     </form>
@@ -223,7 +223,7 @@ export function importPage({ summary, job, anatelUrl, settings }) {
     <label>Cidade (opcional)<input type="text" name="cidade" placeholder="Ex.: Maringá"></label>
     <div class="grid g2">
       <label>Mínimo de clientes<input type="number" name="min" value="300"></label>
-      <label>Máximo de clientes<small>Provedores pequenos (1 a 5 vendedores) costumam ter até ~8 mil clientes. 0 = sem limite</small><input type="number" name="max" value="8000"></label>
+      <label>Máximo de clientes<small>Até ~3 mil clientes a chance do telefone do CNPJ ser do dono é bem maior. 0 = sem limite</small><input type="number" name="max" value="3000"></label>
     </div>
     <label>Quantidade máxima a importar agora<input type="number" name="limite" value="100"></label>
     <div class="checks" style="margin-bottom:12px">
@@ -473,7 +473,7 @@ export function configPage({ s, aiOn, models = {}, model = '', usage = null }) {
     <label>Estados onde prospectar<small>Nenhum marcado = Brasil todo</small>${ufChecks('import_ufs', s.import_ufs)}</label>
     <div class="grid g2">
       ${t('import_min_clientes', 'Mínimo de clientes do provedor', '', 'number')}
-      ${t('import_max_clientes', 'Máximo de clientes do provedor', 'Pequenos (1 a 5 vendedores): até ~8 mil', 'number')}
+      ${t('import_max_clientes', 'Máximo de clientes do provedor', 'Recomendado: 3000 (mais chance do telefone ser do dono)', 'number')}
       ${t('import_estoque_minimo', 'Importar quando a fila ficar abaixo de', '', 'number')}
       ${t('import_lote', 'Quantos importar por vez', '', 'number')}
     </div>
@@ -484,6 +484,9 @@ export function configPage({ s, aiOn, models = {}, model = '', usage = null }) {
     <h2>Mensagens</h2>
     <p class="muted small">Variáveis: {saudacao} (Bom dia/Boa tarde), {saudacao_min}, {nome}, {nome_virgula} (", João" ou vazio), {nome_ou_oi}, {empresa}, {cidade}, {cidade_ou_regiao}, {meu_nome}, {minha_empresa}. Variações aleatórias: [[Oi|Olá]]. Para várias versões da 1ª mensagem, separe com uma linha contendo <code>---</code>.</p>
     ${ta('msg_inicial', 'Primeira mensagem (sorteia uma versão)', '', 9)}
+    ${ta('msg_atendimento', '1ª mensagem quando o número é de EMPRESA (atendimento)', 'O sistema testa os telefones do CNPJ: se achar um WhatsApp pessoal (provável dono) usa a 1ª mensagem normal; se só tiver WhatsApp de empresa, usa esta, pedindo o dono pelo nome. Variável extra: {dono}.', 5)}
+    ${cb('navegar_menus', 'Quando cair em robô com menu, escolher sozinho "Comercial" / "Falar com atendente" (sem gastar IA)')}
+    ${ta('msg_indicacao_outro', 'Mensagem para dono indicado por outro dono', 'Variáveis extras: {quem_indicou}, {empresa_quem_indicou}.', 4)}
     ${ta('msg_indicacao', 'Mensagem para contato indicado', 'Quando alguém da empresa passa o número do dono/gerente. Variável extra: {quem_indicou} (ex.: "o Gabriel").', 4)}
     ${ta('msg_followup1', 'Follow-up 1', '', 4)}
     ${cb('enviar_links_encerramento', 'No fim de toda conversa (sem interesse, reunião marcada ou contato indicado), enviar site e Instagram')}

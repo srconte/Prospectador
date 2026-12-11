@@ -68,7 +68,7 @@ export const INTENTS = [
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['intent', 'reply', 'slot_id', 'contact_name', 'handoff', 'summary', 'referral_phone', 'referral_name', 'referrer_name'],
+  required: ['intent', 'reply', 'slot_id', 'contact_name', 'handoff', 'summary', 'referral_phone', 'referral_name', 'referrer_name', 'referral_company'],
   properties: {
     intent: { type: 'string', enum: INTENTS },
     reply: { type: 'string', description: 'Mensagem de WhatsApp a enviar ao lead. Vazio se não deve responder.' },
@@ -79,6 +79,7 @@ const SCHEMA = {
     referral_phone: { type: 'string', description: 'Telefone (com DDD) do dono/responsável que a pessoa indicou na conversa, ou vazio.' },
     referral_name: { type: 'string', description: 'Nome da pessoa indicada (dono/gerente), ou vazio.' },
     referrer_name: { type: 'string', description: 'Primeiro nome de quem passou a indicação (ex.: o atendente), ou vazio.' },
+    referral_company: { type: 'string', description: 'Nome do provedor da pessoa indicada SE for OUTRA empresa (dono indicando outro dono). Vazio se for da mesma empresa.' },
   },
 };
 
@@ -109,6 +110,7 @@ COMO CONDUZIR:
 - Se a pessoa escolher um horário da lista, preencha slot_id com o ID exato e confirme o agendamento na resposta.
 - Se ela sugerir um horário que não está na lista, ofereça os horários livres mais próximos; só preencha slot_id se o horário estiver na lista.
 - Se não for o responsável, pergunte com educação quem é o responsável e o melhor contato.
+- PEDIR INDICAÇÃO: se você está falando com o DONO/sócio ou gerente e a conversa está terminando (reunião confirmada ou sem interesse), pergunte UMA vez, de forma leve, se ele conhece outro dono de provedor da região que esteja com desafio na equipe de vendas. Se ele passar nome e telefone de outra empresa: intent indicou_contato, preencha referral_phone, referral_name, referrer_name (o nome dele) e referral_company (o provedor indicado), e agradeça. Não insista se ele não quiser.
 - Se a pessoa passar o telefone (ou cartão de contato) do dono/gerente/responsável: intent indicou_contato, preencha referral_phone, referral_name e referrer_name, e responda só agradecendo de forma curta (ex.: "Obrigado, Gabriel! Vou falar com o Tony. Bom trabalho!"). O sistema manda a mensagem para o contato indicado sozinho. Se ela só disse que VAI mandar o contato, agradeça e aguarde (reply curto ou vazio).
 - Se disser que não tem interesse agora: agradeça, deixe a porta aberta e encerre (intent sem_interesse).
 - Se pedir para não receber mensagens: peça desculpas pelo incômodo, confirme que não vai mais mandar (intent pediu_para_parar).
@@ -137,7 +139,9 @@ DADOS DO LEAD:
 - Nome do sócio/contato no cadastro: ${lead.contato_nome || 'desconhecido'} (pode não ser quem está respondendo)
 ${lead.origem === 'conversa_manual' ? `- Esta conversa foi INICIADA PELO PRÓPRIO ${getSetting('meu_nome').toUpperCase()} (contato dele). Continue exatamente de onde ele parou, no mesmo tom, sem se reapresentar.` : ''}
 ${lead.ia_instrucao ? `- INSTRUÇÃO DO ${getSetting('meu_nome').toUpperCase()} PARA ESTA CONVERSA (siga com prioridade): ${lead.ia_instrucao}` : ''}
-${lead.indicado_por ? `- Contato INDICADO: ${lead.indicado_por} (da própria empresa) passou este número como o responsável pelo comercial.` : ''}
+${lead.tipo_numero === 'empresa' ? '- Este número é um WhatsApp de EMPRESA (provavelmente o atendimento): o objetivo é chegar no dono.' : lead.tipo_numero === 'pessoal' ? '- Este número é um WhatsApp PESSOAL (pode ser o próprio dono): confirme com quem fala.' : ''}
+${lead.indicado_empresa ? `- INDICADO POR OUTRO DONO: ${lead.indicado_por} da ${lead.indicado_empresa} indicou este contato.` : ''}
+${lead.indicado_por && !lead.indicado_empresa ? `- Contato INDICADO: ${lead.indicado_por} (da própria empresa) passou este número como o responsável pelo comercial.` : ''}
 ${meeting ? `- JÁ EXISTE REUNIÃO AGENDADA: ${meeting}. Se o lead quiser remarcar, ofereça novos horários e preencha slot_id com o novo horário escolhido.` : ''}
 
 HORÁRIOS LIVRES (ID => texto):
@@ -205,9 +209,10 @@ function ruleBased({ history }) {
       referral_phone: '',
       referral_name: '',
       referrer_name: '',
+      referral_company: '',
     };
   }
-  return { intent: 'outro', reply: '', slot_id: '', contact_name: '', handoff: true, summary: 'Lead respondeu. Assuma a conversa.', referral_phone: '', referral_name: '', referrer_name: '' };
+  return { intent: 'outro', reply: '', slot_id: '', contact_name: '', handoff: true, summary: 'Lead respondeu. Assuma a conversa.', referral_phone: '', referral_name: '', referrer_name: '', referral_company: '' };
 }
 
 export function leadLabel(lead) {

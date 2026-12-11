@@ -134,6 +134,32 @@ function extractText(message) {
   if (m.contactMessage) return vcardText(m.contactMessage);
   if (m.contactsArrayMessage) return (m.contactsArrayMessage.contacts || []).map(vcardText).join('\n');
   if (m.locationMessage) return '[localização]';
+  // menus interativos de robôs de atendimento: vira "• opção" por linha
+  if (m.buttonsMessage) {
+    const opts = (m.buttonsMessage.buttons || []).map((b) => `• ${b.buttonText?.displayText || ''}`);
+    return [m.buttonsMessage.contentText || '', ...opts].filter(Boolean).join('\n');
+  }
+  if (m.listMessage) {
+    const rows = (m.listMessage.sections || []).flatMap((s) => (s.rows || []).map((r) => `• ${r.title || ''}`));
+    return [m.listMessage.title || '', m.listMessage.description || '', ...rows].filter(Boolean).join('\n');
+  }
+  if (m.interactiveMessage) {
+    const im = m.interactiveMessage;
+    const opts = (im.nativeFlowMessage?.buttons || []).map((b) => {
+      try {
+        const p = JSON.parse(b.buttonParamsJson || '{}');
+        return p.display_text ? `• ${p.display_text}` : (p.sections || []).flatMap((s) => (s.rows || []).map((r) => `• ${r.title}`)).join('\n');
+      } catch {
+        return '';
+      }
+    });
+    return [im.header?.title || '', im.body?.text || '', ...opts].filter(Boolean).join('\n');
+  }
+  if (m.templateMessage?.hydratedTemplate) {
+    const t = m.templateMessage.hydratedTemplate;
+    const opts = (t.hydratedButtons || []).map((b) => `• ${b.quickReplyButton?.displayText || b.urlButton?.displayText || ''}`);
+    return [t.hydratedContentText || '', ...opts].filter(Boolean).join('\n');
+  }
   if (m.buttonsResponseMessage) return m.buttonsResponseMessage.selectedDisplayText || '';
   if (m.listResponseMessage) return m.listResponseMessage.title || '';
   if (m.reactionMessage) return null; // ignora reações
@@ -196,6 +222,21 @@ export async function checkNumber(candidates) {
     await sleep(1200 + Math.random() * 1500);
   }
   return null;
+}
+
+/**
+ * Diz se o número é de empresa (WhatsApp Business, geralmente atendimento)
+ * ou pessoal (pode ser o celular do dono). Retorna 'empresa' | 'pessoal' | 'desconhecido'.
+ */
+export async function getNumberKind(jid) {
+  if (MODE === 'simulado') return /^55\d{2}[2-5]/.test(jid) ? 'empresa' : 'pessoal';
+  if (!sock || state.status !== 'conectado') return 'desconhecido';
+  try {
+    const p = await sock.getBusinessProfile(jid);
+    return p && (p.wid || p.description || p.category || p.address || p.website?.length || p.email) ? 'empresa' : 'pessoal';
+  } catch {
+    return 'desconhecido';
+  }
 }
 
 /** Envia texto simulando digitação. */
